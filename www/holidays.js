@@ -1,6 +1,6 @@
 // Gesetzliche Feiertage in Deutschland (bundesweit + je Bundesland)
 const BUNDESLAENDER = {
-  '': 'Nur bundesweite Feiertage', BW: 'Baden-Württemberg', BY: 'Bayern', BE: 'Berlin', BB: 'Brandenburg', HB: 'Bremen',
+  '': 'Nur bundesweite Feiertage', BW: 'Baden-Württemberg', BY: 'Bayern', BYK: 'Bayern (Gemeinde mit Mariä Himmelfahrt)', BE: 'Berlin', BB: 'Brandenburg', HB: 'Bremen',
   HH: 'Hamburg', HE: 'Hessen', MV: 'Mecklenburg-Vorpommern', NI: 'Niedersachsen', NW: 'Nordrhein-Westfalen',
   RP: 'Rheinland-Pfalz', SL: 'Saarland', SN: 'Sachsen', ST: 'Sachsen-Anhalt', SH: 'Schleswig-Holstein', TH: 'Thüringen'
 };
@@ -18,7 +18,8 @@ function holidaysOf(y, land) {
   const k = d => `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
   const E = easterSunday(y), off = n => new Date(E.getFullYear(), E.getMonth(), E.getDate() + n);
   const fix = (m, d) => new Date(y, m - 1, d);
-  const L = (...ls) => !!land && ls.includes(land);
+  // BYK = Bayern mit Mariä Himmelfahrt (gilt in Gemeinden mit überwiegend katholischer Bevölkerung, z.B. München, Augsburg)
+  const L = (...ls) => !!land && (ls.includes(land) || (land === 'BYK' && ls.includes('BY')));
   const list = [
     [fix(1, 1), 'Neujahr', true],
     [fix(1, 6), 'Heilige Drei Könige', L('BW', 'BY', 'ST')],
@@ -29,7 +30,7 @@ function holidaysOf(y, land) {
     [off(39), 'Christi Himmelfahrt', true],
     [off(50), 'Pfingstmontag', true],
     [off(60), 'Fronleichnam', L('BW', 'BY', 'HE', 'NW', 'RP', 'SL')],
-    [fix(8, 15), 'Mariä Himmelfahrt', L('SL')],
+    [fix(8, 15), 'Mariä Himmelfahrt', L('SL', 'BYK')],
     [fix(9, 20), 'Weltkindertag', L('TH')],
     [fix(10, 3), 'Tag der Deutschen Einheit', true],
     [fix(10, 31), 'Reformationstag', L('BB', 'HB', 'HH', 'MV', 'NI', 'SN', 'ST', 'SH', 'TH')],

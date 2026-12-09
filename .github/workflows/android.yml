@@ -1,26 +1,37 @@
 name: Android APK
 
+# main: bauen und als Release veröffentlichen (die App bietet es als Update an).
+# Andere Branches (manuell per „Run workflow“): nur bauen, APK als Artefakt zum Testen – kein Release.
 on:
   push:
     branches: [main]
   workflow_dispatch:
 
+# Standard nur lesen; Schreibrechte bekommt allein der Release-Job
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      # Actions auf feste Commits gepinnt (Kommentar = Version), damit ein geändertes Tag nichts Fremdes ausführt
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 22
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           distribution: temurin
           java-version: 21
-      - run: npm install
+      # exakt die Versionen aus package-lock.json
+      - run: npm ci
+      - name: Tests
+        run: node --test test/
       - name: Build-Nummer setzen
         run: echo "window.APP_BUILD = ${{ github.run_number }};" > www/version.js
       - run: npx cap add android
@@ -28,14 +39,20 @@ jobs:
         run: |
           npx capacitor-assets generate --android --iconBackgroundColor '#0f766e' --iconBackgroundColorDark '#0f766e'
           cp -r android-res/* android/app/src/main/res/
-      # Auto-Backup in Dokumente/Stempeluhr: auf Android 10 und älter braucht das Speicher-Rechte
-      - name: Speicher-Berechtigung für Backups (Android ≤ 10)
+      # Auto-Backup in Dokumente/Stempeluhr: auf Android 10 und älter braucht das Speicher-Rechte.
+      # SCHEDULE_EXACT_ALARM: Erinnerungen ab Android 12 zur genauen Uhrzeit
+      - name: Berechtigungen (Backups auf Android ≤ 10, genaue Erinnerungen)
         run: |
           M=android/app/src/main/AndroidManifest.xml
-          sed -i 's#<application#<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="29" />\n    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />\n\n    <application android:requestLegacyExternalStorage="true"#' $M
-          grep -n 'EXTERNAL_STORAGE\|requestLegacy' $M
+          sed -i 's#<application#<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="29" />\n    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />\n    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />\n\n    <application android:requestLegacyExternalStorage="true"#' $M
+          grep -n 'EXTERNAL_STORAGE\|requestLegacy\|EXACT_ALARM' $M
       - run: npx cap sync android
-      # Fester Signierschlüssel, damit Updates über die alte Version installiert werden können (Daten bleiben erhalten)
+      - name: Versionsnummer in die APK schreiben
+        run: |
+          sed -i -E 's/versionCode [0-9]+/versionCode ${{ github.run_number }}/; s/versionName "[^"]*"/versionName "1.${{ github.run_number }}"/' android/app/build.gradle
+          grep -E 'versionCode|versionName' android/app/build.gradle
+      # Fester Signierschlüssel, damit Updates über die alte Version installiert werden können (Daten bleiben erhalten).
+      # Erst direkt vor Gradle schreiben, danach sofort löschen.
       - name: Signierschlüssel einrichten
         env:
           KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
@@ -43,25 +60,38 @@ jobs:
           if [ -z "$KEYSTORE_B64" ]; then echo "::error::Secret KEYSTORE_B64 fehlt – ohne festen Schlüssel lassen sich Updates nicht installieren"; exit 1; fi
           echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/stempeluhr.keystore"
           echo "KEYSTORE_FILE=$RUNNER_TEMP/stempeluhr.keystore" >> "$GITHUB_ENV"
-          # Schlüssel ausdrücklich in die Gradle-Konfiguration eintragen (der Standard-Debug-Schlüssel wird sonst neu erzeugt)
-          sed -i '0,/^android {/s//android {\n    signingConfigs {\n        debug {\n            storeFile file(System.getenv("KEYSTORE_FILE"))\n            storePassword "android"\n            keyAlias "androiddebugkey"\n            keyPassword "android"\n        }\n    }/' android/app/build.gradle
+          # Release-Build, damit die APK nicht debuggable ist (sonst per USB auslesbar);
+          # gleicher Schlüssel wie bisher, sonst lassen sich Updates nicht über die alte Version installieren
+          sed -i '0,/^android {/s//android {\n    signingConfigs {\n        release {\n            storeFile file(System.getenv("KEYSTORE_FILE"))\n            storePassword "android"\n            keyAlias "androiddebugkey"\n            keyPassword "android"\n        }\n    }/' android/app/build.gradle
+          echo 'android.buildTypes.release.signingConfig = android.signingConfigs.release' >> android/app/build.gradle
           grep -n -A7 'signingConfigs' android/app/build.gradle
-      - name: Versionsnummer in die APK schreiben
-        run: |
-          sed -i -E 's/versionCode [0-9]+/versionCode ${{ github.run_number }}/; s/versionName "[^"]*"/versionName "1.${{ github.run_number }}"/' android/app/build.gradle
-          grep -E 'versionCode|versionName' android/app/build.gradle
-      - run: ./gradlew assembleDebug
+      - run: ./gradlew assembleRelease
         working-directory: android
-      - run: mv android/app/build/outputs/apk/debug/app-debug.apk Stempeluhr.apk
+      - name: Signierschlüssel vom Runner löschen
+        if: always()
+        run: rm -f "$RUNNER_TEMP/stempeluhr.keystore"
+      - run: mv android/app/build/outputs/apk/release/app-release.apk Stempeluhr.apk
       - name: Signatur prüfen (muss bei jedem Build gleich sein)
         run: |
           SIGNER=$(ls $ANDROID_HOME/build-tools/*/apksigner | sort -V | tail -1)
           $SIGNER verify --print-certs Stempeluhr.apk | tee cert.txt
           grep -q "SHA-256 digest: 1c64c9f0d8b387885c04e44c" cert.txt || { echo "::error::APK ist nicht mit dem festen Schlüssel signiert"; exit 1; }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: Stempeluhr-APK
           path: Stempeluhr.apk
+
+  release:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: Stempeluhr-APK
       - name: Release veröffentlichen (die App prüft darauf auf Updates)
         env:
           GH_TOKEN: ${{ github.token }}

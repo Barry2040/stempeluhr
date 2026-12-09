@@ -60,8 +60,9 @@ function bruttoNetto(brutto, o = {}) {
   if (kl === 2) abzug += NT.entlastung + NT.entlastungKind * Math.max(0, kinder - 1);
   const zve = Math.max(0, jahr - abzug);
   const lst = lstJahr(zve, kl);
-  // Soli und Kirchensteuer mit Kinderfreibeträgen (Klasse IV: halber Freibetrag je Kind, V/VI: keiner)
-  const zaehler = kl <= 3 ? kinder : kl === 4 ? kinder / 2 : 0;
+  // Soli und Kirchensteuer mit Kinderfreibeträgen. Kinderfreibetragszähler wie in den ELStAM üblich:
+  // Klasse III 1,0 je Kind (voller Freibetrag); I, II und IV 0,5 je Kind (halber Freibetrag); V/VI keiner
+  const zaehler = kl === 3 ? kinder : kl <= 4 ? kinder / 2 : 0;
   const lstKind = lstJahr(Math.max(0, zve - zaehler * NT.kindFb), kl);
   const frei = kl === 3 ? 2 * NT.soliFrei : NT.soliFrei;
   const soli = lstKind <= frei ? 0 : Math.min(lstKind * 0.055, (lstKind - frei) * 0.119);

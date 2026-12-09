@@ -77,7 +77,7 @@ function parseTimesheet(rows, fallbackYear) {
     if (!base) continue;
     const start = new Date(base.y, base.m, base.d, a.h, a.mi, a.s).getTime();
     let end = new Date(base.y, base.m, base.d, b.h, b.mi, b.s).getTime();
-    if (end <= start) end += 24 * H; // über Mitternacht
+    if (end <= start) end = new Date(base.y, base.m, base.d + 1, b.h, b.mi, b.s).getTime(); // über Mitternacht (Kalendertag, nicht +24 h wegen Zeitumstellung)
     const day = getDay(keyOf(base.y, base.m, base.d));
     if (!day.segments.some(s => Math.abs(s.start - start) < M)) day.segments.push({ start, end });
   }

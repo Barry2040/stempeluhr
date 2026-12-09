@@ -92,6 +92,7 @@ Status (**neu**, **schon vorhanden**, **ersetzt vorhandene …**) und wählst pe
 | Brutto-Netto-Rechnung (Steuertarif 2026, Sozialabgaben, Mini-/Midijob) | ✅ getestet (Node + Browser, Plausibilität) – keine Gewähr |
 | Planung der Erinnerungen | ✅ getestet (Browser, Benachrichtigungen simuliert) |
 | Erkennung des Zettel-Formats inkl. typischer OCR-Fehler (O/0, l/1, ;/:) | ✅ getestet (mit Text eines echten Zettels) |
+| Prüfung importierter Backups, Pausen pro Tag, Zeitumstellung, Netto, Feiertage | ✅ automatische Tests (`node --test test/`, laufen vor jedem Build) |
 | Zettel-Scan mit Kamera auf dem Handy | ungetestet |
 | CSV-Export, Bericht, Backup, Fotos, Update-Download, Benachrichtigungen, Zurück-Taste und Backup-Ordner in der App | ungetestet |
 
@@ -99,6 +100,11 @@ Status (**neu**, **schon vorhanden**, **ersetzt vorhandene …**) und wählst pe
 
 Die App hat **kein Konto und keinen Server**. Einträge und Einstellungen liegen nur auf deinem Handy. Beim Deinstallieren
 sind sie weg – darum legt die App automatisch Backups im Ordner **Dokumente/Stempeluhr** an (Einstellungen → Backup). Kopiere den Ordner ab und zu auf PC oder Cloud, falls das Handy verloren geht. Fotos sind nicht im Backup.
+Die Backup-Dateien sind nicht verschlüsselt (sie enthalten z. B. Stundenlohn und Notizen).
+
+**Bekannte Grenzen:** Ein Eintrag zählt für Soll, Saldo und die 10-Stunden-Prüfung zu dem Tag, an dem er beginnt (Nachtschicht
+über Mitternacht = Starttag); nur Sonntags- und Feiertagszuschläge werden minutengenau auf die Kalendertage verteilt.
+Zeiten werden in der Zeitzone des Handys angezeigt – wer in einer anderen Zeitzone stempelt, sieht die Uhrzeiten verschoben.
 
 - **Texterkennung:** Fotos werden mit **Google ML Kit direkt auf dem Gerät** gelesen und nicht hochgeladen. ML Kit sendet laut Google
   allerdings anonyme Nutzungs- und Leistungsdaten an Google.
@@ -112,13 +118,15 @@ sind sie weg – darum legt die App automatisch Backups im Ordner **Dokumente/St
 <summary>Aufbau, lokal testen, Build</summary>
 
 - Die ganze App ist eine Web-App: [`www/index.html`](www/index.html) (Aufbau + Styles), [`www/app.js`](www/app.js) (Logik und Ansichten),
-  [`www/scan.js`](www/scan.js) (Zettel-Erkennung) und [`www/holidays.js`](www/holidays.js) (Feiertage) und [`www/netto.js`](www/netto.js) (Brutto-Netto) – ohne UI, auch in Node testbar.
+  [`www/scan.js`](www/scan.js) (Zettel-Erkennung), [`www/holidays.js`](www/holidays.js) (Feiertage), [`www/netto.js`](www/netto.js) (Brutto-Netto)
+  und [`www/data.js`](www/data.js) (Prüfung gespeicherter und importierter Daten) – ohne UI, in Node getestet (`node --test test/`).
   Daten liegen in `localStorage`, Fotos in IndexedDB.
 - [Capacitor](https://capacitorjs.com) verpackt sie als Android-App; Kamera und Galerie laufen über ein normales `<input type="file">`.
 - **Lokal testen:** `npx http-server www` – alles außer Scan und Export läuft im Browser.
-- **Build:** Jeder Push auf `main` baut per GitHub Actions ([`android.yml`](.github/workflows/android.yml)) die APK, setzt die
+- **Build:** Jeder Push auf `main` baut per GitHub Actions ([`android.yml`](.github/workflows/android.yml)) eine Release-APK, setzt die
   Build-Nummer (`www/version.js`, `versionCode`) und veröffentlicht sie als Release `build-N`. Die App vergleicht ihre Build-Nummer
-  mit dem neuesten Release.
+  mit dem neuesten Release. **Vorschau-Build:** auf einem anderen Branch „Run workflow“ starten – dann gibt es nur die APK als
+  Artefakt, kein Release.
 - **Signierung:** Der Schlüssel liegt als Secret `KEYSTORE_B64` im Repo, damit jede neue APK über die alte installiert werden kann.
   Ein Fork braucht einen eigenen Schlüssel (ohne Secret signiert Gradle mit einem zufälligen Debug-Schlüssel).
 

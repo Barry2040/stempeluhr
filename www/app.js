@@ -9,26 +9,24 @@ const DEFAULT_SETTINGS = { target: 8, days: [1,2,3,4,5], autoBreak: false, start
   sollMode: 'day', weekHours: 40, balanceMode: 'total', skipBuild: 0, reminders: DEFAULT_REMINDERS, pay: DEFAULT_PAY, backup: DEFAULT_BACKUP, net: DEFAULT_NET };
 let db = load();
 function load() {
+  const raw = localStorage.getItem(KEY);
   let d = null;
-  try { d = JSON.parse(localStorage.getItem(KEY)); } catch (e) {}
-  d = d && Array.isArray(d.entries) ? d : {};
-  const out = {
-    entries: d.entries || [], specials: d.specials || [], tags: d.tags || [], trash: d.trash || [],
-    vacationYears: d.vacationYears || {}, // { "2026": { days: 30, carry: 2 } }
-    schedules: (d.schedules || []).sort((a, b) => a.from < b.from ? -1 : 1), // Arbeitszeit-Änderungen ab Datum
-    settings: { ...DEFAULT_SETTINGS, ...(d.settings || {}) },
-  };
-  out.settings.reminders = { ...DEFAULT_REMINDERS, ...(d.settings?.reminders || {}) };
-  out.settings.pay = { ...DEFAULT_PAY, ...(d.settings?.pay || {}) };
-  out.settings.backup = { ...DEFAULT_BACKUP, ...(d.settings?.backup || {}) };
-  out.settings.net = { ...DEFAULT_NET, ...(d.settings?.net || {}) };
-  out.entries.forEach(e => { e.tags ||= []; e.breaks ||= []; });
+  try { d = JSON.parse(raw); } catch (e) {}
+  // Kaputte Daten nicht still überschreiben: Rohtext sichern, damit nichts endgültig verloren geht
+  if (raw && !(d && Array.isArray(d.entries))) localStorage.setItem(KEY + '.corrupt', raw);
+  const out = normalizeDb(d, DEFAULT_SETTINGS);
   const cutoff = Date.now() - 30 * 864e5; // Papierkorb nach 30 Tagen leeren
   out.trash = out.trash.filter(t => t.at > cutoff);
   return out;
 }
 let _idx = null;
-function save(rerender = true) { _idx = null; localStorage.setItem(KEY, JSON.stringify(db)); if (rerender) render(); scheduleReminders(); }
+function save(rerender = true) {
+  _idx = null;
+  try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) { toast('Speichern fehlgeschlagen: ' + (e.message || e)); }
+  if (rerender) render(); scheduleReminders();
+}
+// Backup-Daten prüfen und übernehmen; erst nach erfolgreicher Prüfung wird gespeichert
+function applyBackup(d) { db = normalizeDb(d, DEFAULT_SETTINGS); save(); toast('Backup geladen'); }
 
 // ================= Hilfen =================
 const H = 3600000, M = 60000, DAY = 864e5;
@@ -53,6 +51,14 @@ const WDL = ['Sonntag','Montag','Dienstag','Mittwoch','Donnerstag','Freitag','Sa
 const MONTHS = ['Januar','Februar','März','April','Mai','Juni','Juli','August','September','Oktober','November','Dezember'];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const cls = ms => ms < 0 ? 'neg' : 'pos';
+// Deutsche Zahleneingabe: "14,50", "1.234,50", "2.800" (Tausenderpunkt), "2.5" → Zahl
+function parseNum(v) {
+  let s = String(v ?? '').replace(/\s|€/g, '');
+  if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
+  else if (/^-?\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, '');
+  const n = parseFloat(s);
+  return Number.isFinite(n) ? n : 0;
+}
 function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 2600); }
 const longDate = k => parseKey(k).toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' });
 const shortDate = k => { const d = parseKey(k); return `${WD[d.getDay()]}, ${d.getDate()}.${d.getMonth()+1}.`; };
@@ -89,21 +95,44 @@ function idx() {
 const entriesOf = k => idx().e.get(k) || [];
 const specialOf = k => idx().s.get(k) || null;
 const holidayOf = k => holidayName(k, db.settings.land);
-function calc(e, now = Date.now()) {
-  const end = e.end ?? now;
-  const gross = Math.max(0, end - e.start);
-  let brk = 0;
-  for (const b of e.breaks) brk += Math.max(0, Math.min(b.end ?? now, end) - Math.max(b.start, e.start));
-  let net = gross - brk, effBreak = brk;
-  if (db.settings.autoBreak) {
-    const thr = net > 9*H ? 9*H : net > 6*H ? 6*H : 0;
-    const req = thr === 9*H ? 45*M : thr === 6*H ? 30*M : 0;
-    if (brk < req) { net = Math.max(gross - req, thr); effBreak = gross - net; }
-  }
-  return { gross, brk: effBreak, net };
+// Pausen eines Eintrags auf die Arbeitszeit begrenzen und Überschneidungen zusammenführen (sonst doppelt abgezogen)
+function breakSpans(e, now = Date.now()) {
+  const end = e.end ?? now, out = [];
+  const list = e.breaks.map(b => [Math.max(b.start, e.start), Math.min(b.end ?? now, end)]).filter(([a, b]) => b > a).sort((x, y) => x[0] - y[0]);
+  for (const s of list) { const l = out[out.length - 1]; if (l && s[0] <= l[1]) l[1] = Math.max(l[1], s[1]); else out.push(s); }
+  return out;
 }
-const netOf = (k, now) => entriesOf(k).reduce((s, e) => s + calc(e, now).net, 0);
-const brkOf = (k, now) => entriesOf(k).reduce((s, e) => s + calc(e, now).brk, 0);
+// Ein Eintrag für sich (ohne automatische Mindestpause – die gilt pro Tag, siehe dayCalc)
+function calc(e, now = Date.now()) {
+  const gross = Math.max(0, (e.end ?? now) - e.start);
+  const brk = Math.min(gross, breakSpans(e, now).reduce((s, [a, b]) => s + b - a, 0));
+  return { gross, brk, net: gross - brk };
+}
+// Gesetzliche Mindestpause bei Arbeitszeit n: 30 Min. über 6 Std., 45 Min. über 9 Std.
+const legalBreak = n => n > 9*H ? 45*M : n > 6*H ? 30*M : 0;
+// Ganzer Tag: Lücken zwischen Einträgen (ausgestempelte Pausen ab 15 Min.) zählen für das Arbeitszeitgesetz als Pause
+function dayCalc(k, now = Date.now()) {
+  const l = entriesOf(k);
+  let gross = 0, brk = 0, gaps = 0;
+  l.forEach((e, i) => {
+    const c = calc(e, now); gross += c.gross; brk += c.brk;
+    const prev = l[i - 1], gap = prev && prev.end != null ? e.start - prev.end : 0;
+    if (gap >= 15 * M) gaps += gap;
+  });
+  let net = gross - brk, auto = 0;
+  if (db.settings.autoBreak) {
+    const req = legalBreak(net), thr = net > 9*H ? 9*H : 6*H;
+    if (req && brk + gaps < req) { const n2 = Math.max(net - (req - brk - gaps), thr); auto = net - n2; net = n2; }
+  }
+  return { gross, brk: brk + auto, net, pauses: brk + gaps };
+}
+const netOf = (k, now) => dayCalc(k, now).net;
+const brkOf = (k, now) => dayCalc(k, now).brk;
+// Arbeitszeit eines Eintrags, die in den Kalendertag k fällt (für Zuschläge bei Nachtschichten über Mitternacht)
+function workIn(e, k, now = Date.now()) {
+  const d0 = parseKey(k).getTime(), d1 = parseKey(addDays(k, 1)).getTime(), clip = (a, b) => Math.max(0, Math.min(b, d1) - Math.max(a, d0));
+  return Math.max(0, clip(e.start, e.end ?? now) - breakSpans(e, now).reduce((s, [a, b]) => s + clip(a, b), 0));
+}
 // Soll pro Arbeitstag: direkt eingestellt oder Wochenstunden gleichmäßig auf die Arbeitstage verteilt
 // Arbeitszeit-Modell, das am Tag k gilt: die letzte Änderung mit from <= k, sonst das Grundmodell aus den Einstellungen
 function schedOf(k = todayKey()) { let c = db.settings; for (const x of db.schedules) { if (x.from <= k) c = x; else break; } return c; }
@@ -127,15 +156,17 @@ function rangeStats(fromK, toK, now = Date.now()) {
     const n = netOf(k, now), s = sollOf(k);
     ist += n; soll += s; brk += brkOf(k, now);
     if (n > 0) workdays++;
-    if (first && k >= first && k <= today) { sollToDate += s; istToDate += n; }
+    if (first && k >= first && k <= today) { sollToDate += sollSoFar(k, s, n, today); istToDate += n; }
   }
   return { ist, soll, saldo: istToDate - sollToDate, brk, workdays };
 }
+// Der laufende Tag zählt erst mit, soweit schon gearbeitet wurde: Überstunden sofort, Minus erst ab morgen
+const sollSoFar = (k, s, n, today = todayKey()) => k === today ? Math.min(s, n) : s;
 function balanceUntil(k, now = Date.now()) {
   let bal = (db.settings.startBalance || 0) * H;
-  const first = idx().first; if (!first || k < first) return bal;
-  const end = k < todayKey() ? k : todayKey();
-  for (const d of days(first, end)) bal += netOf(d, now) - sollOf(d);
+  const first = idx().first, today = todayKey(); if (!first || k < first) return bal;
+  const end = k < today ? k : today;
+  for (const d of days(first, end)) { const n = netOf(d, now); bal += n - sollSoFar(d, sollOf(d), n, today); }
   return bal;
 }
 // Woche (Mo–So) des Tages k: Ist, Soll der ganzen Woche, Rest
@@ -146,7 +177,7 @@ function weekStats(k, now = Date.now()) {
   return { from, to, ist, soll, diff: ist - soll };
 }
 // Stundenkonto: fortlaufend oder jede Woche neu (dann = Ist − Soll der laufenden Woche)
-const kontoOf = (k, now = Date.now()) => db.settings.balanceMode === 'week' ? weekStats(k, now).diff : balanceUntil(todayKey(), now);
+const kontoOf = (k, now = Date.now()) => db.settings.balanceMode === 'week' ? weekStats(k, now).diff : balanceUntil(k, now);
 // ================= Verdienst (brutto, geschätzt) =================
 const eur = n => n.toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
 // Bezahlte Abwesenheit: Soll, das an Feiertagen / Urlaub / Krank usw. wegfällt, wird wie gearbeitet bezahlt
@@ -162,8 +193,9 @@ function earnOf(k, now = Date.now()) {
   if (!w || k > todayKey()) return out;
   out.work = netOf(k, now) / H * w;
   if (p.paidAbsence && idx().first && k >= idx().first) out.absence = paidCreditOf(k) / H * w; // erst ab dem ersten Eintrag, wie beim Saldo
-  const pct = Math.max(holidayOf(k) ? p.holPct || 0 : 0, parseKey(k).getDay() === 0 ? p.sunPct || 0 : 0);
-  out.extra = out.work * pct / 100;
+  // Zuschlag nach Kalendertag der Arbeitsminuten: Nachtschicht Sa→So bekommt den Sonntagsanteil, So→Mo nur den Sonntagsanteil
+  const pct = d => Math.max(holidayOf(d) ? p.holPct || 0 : 0, parseKey(d).getDay() === 0 ? p.sunPct || 0 : 0);
+  for (const e of entriesOf(k)) for (let d = k; d <= dateKey(e.end ?? now); d = addDays(d, 1)) out.extra += workIn(e, d, now) / H * w * pct(d) / 100;
   out.total = out.work + out.absence + out.extra;
   return out;
 }
@@ -332,7 +364,8 @@ RENDER.tag = () => {
       <button onclick="ui.date=addDays(ui.date,1);render()" aria-label="Nächster Tag">›</button></div>
     <div class="card stats">
       <div><span>Gearbeitet</span><b>${durHM(net)}</b></div>
-      <div><span>Tagessaldo</span><b class="${cls(net - soll)}">${net - soll >= 0 ? '+' : ''}${durHM(net - soll)}</b></div>
+      ${isToday && net < soll ? `<div><span>Tagessoll</span><b class="muted">noch ${durHM(soll - net)}</b></div>`
+        : `<div><span>Tagessaldo</span><b class="${cls(net - soll)}">${net - soll >= 0 ? '+' : ''}${durHM(net - soll)}</b></div>`}
       <div><span>${weekMode ? 'Wochenkonto' : 'Stundenkonto'}</span><b class="${cls(bal)}">${bal >= 0 ? '+' : ''}${durHM(bal)}</b></div>
     </div>
     ${clock}${specCard}
@@ -341,7 +374,7 @@ RENDER.tag = () => {
         <span class="${ws.diff >= 0 ? 'pos' : 'muted'}">${ws.diff >= 0 ? '✓ Wochensoll erreicht' + (ws.diff >= M ? ' · ' + dur(ws.diff, true) : '') : 'noch ' + dur(-ws.diff)}</span></div>
       <div class="bar"><i class="${ws.diff >= 0 ? 'over' : ''}" style="width:${Math.min(100, ws.ist / ws.soll * 100)}%"></i></div></div>` : ''}
     <div class="card">${list.map((x, i) => (i ? `<div class="tl-seg gap">Unterbrechung · ${durHM(x.start - (list[i-1].end ?? now))}</div>` : '') + timelineHTML(x, now)).join('') || empty}</div>
-    <div class="card" id="dayPhotos" hidden><h3>Fotos</h3><div class="thumbs" id="dayThumbs"></div></div>
+    <div class="card" id="dayPhotos" ${dayPh.k === k && dayPh.html ? '' : 'hidden'}><h3>Fotos</h3><div class="thumbs" id="dayThumbs">${dayPh.k === k ? dayPh.html : ''}</div></div>
     <div class="btns" style="grid-template-columns:1fr 1fr 1fr">
       <button class="small" onclick="openEdit(null, ui.date)">+ Eintrag</button>
       <button class="small" onclick="openSpecial(null, ui.date)">+ Besonderer Tag</button>
@@ -467,7 +500,7 @@ RENDER.jahr = () => {
 };
 
 // ================= Brutto / Netto =================
-const netOpts = () => { const n = db.settings.net; return { ...n, kirchSatz: ['BY', 'BW'].includes(db.settings.land) ? 8 : 9, sachsen: db.settings.land === 'SN' }; };
+const netOpts = () => { const n = db.settings.net; return { ...n, kirchSatz: ['BY', 'BYK', 'BW'].includes(db.settings.land) ? 8 : 9, sachsen: db.settings.land === 'SN' }; };
 // Monatsbrutto: festes Gehalt oder aus Stundenlohn – bis heute verdient + Rest des Monats nach Soll hochgerechnet
 function monthGross(ym) {
   const n = db.settings.net;
@@ -476,7 +509,9 @@ function monthGross(ym) {
   let soFar = 0, rest = 0;
   for (const k of days(from, to)) {
     if (k <= today) soFar += earnOf(k).total;
-    else rest += (sollOf(k) + (p.paidAbsence ? paidCreditOf(k) : 0)) / H * (p.wage || 0);
+    // heute: noch offenes Soll mit hochrechnen
+    if (k === today) rest += Math.max(0, sollOf(k) - netOf(k)) / H * (p.wage || 0);
+    else if (k > today) rest += (sollOf(k) + (p.paidAbsence ? paidCreditOf(k) : 0)) / H * (p.wage || 0);
   }
   return { soFar, projected: soFar + rest };
 }
@@ -513,7 +548,7 @@ RENDER.netto = () => {
 };
 function shiftNetMonth(d) { const [y, m] = ui.netMonth.split('-').map(Number); const x = new Date(y, m - 1 + d, 1); ui.netMonth = `${x.getFullYear()}-${pad(x.getMonth()+1)}`; render(); }
 $('v-netto').addEventListener('change', ev => {
-  const n = db.settings.net, num = v => parseFloat(String(v || '').replace(',', '.')) || 0;
+  const n = db.settings.net, num = parseNum;
   if ($('netFixed')) n.fixed = Math.max(0, num($('netFixed').value));
   n.klasse = +$('netKl').value; n.kinder = Math.max(0, Math.round(num($('netKinder').value)));
   n.kirche = $('netKirche').checked; n.kinderlos = $('netKinderlos').checked;
@@ -820,7 +855,7 @@ function issues() {
     const n = netOf(k, now), l = entriesOf(k);
     if (db.settings.checkLaw && n > 10 * H) out.push({ k, t: `📈 ${dur(n)} gearbeitet – mehr als 10 Stunden (Arbeitszeitgesetz)` });
     if (db.settings.checkLaw && !db.settings.autoBreak && l.length) {
-      const gross = l.reduce((s, e) => s + calc(e, now).gross, 0), b = gross - n;
+      const b = dayCalc(k, now).pauses; // eingetragene Pausen + ausgestempelte Lücken ab 15 Min.
       if (n > 9 * H && b < 45 * M) out.push({ k, t: `☕ Nur ${dur(b)} Pause bei über 9 Std. (Pflicht: 45 Min.)` });
       else if (n > 6 * H && b < 30 * M) out.push({ k, t: `☕ Nur ${dur(b)} Pause bei über 6 Std. (Pflicht: 30 Min.)` });
     }
@@ -850,15 +885,21 @@ const PDB = {
   del(id) { return this.run('readwrite', s => s.delete(id)); },
   all() { return this.run('readonly', s => s.getAll()); },
   byDate(k) { return this.run('readonly', s => s.index('date').getAll(k)); },
+  get(id) { return this.run('readonly', s => s.get(id)); },
 };
 const urls = new Map();
 const photoUrl = p => { if (!urls.has(p.id)) urls.set(p.id, URL.createObjectURL(p.blob)); return urls.get(p.id); };
+const dropPhotoUrl = id => { if (urls.has(id)) { URL.revokeObjectURL(urls.get(id)); urls.delete(id); } };
+// Fotos des Tages zwischenspeichern, damit das Neuzeichnen alle 15 s nicht flackert und nicht jedes Mal die Datenbank fragt
+let dayPh = { k: null, html: '' };
 async function loadDayPhotos(k) {
+  if (dayPh.k === k) return;
   try {
     const ps = await PDB.byDate(k);
+    dayPh = { k, html: ps.map(p => `<img src="${photoUrl(p)}" onclick="openPhoto('${p.id}')" alt="Foto">`).join('') };
     if (ui.view !== 'tag' || ui.date !== k) return;
-    $('dayPhotos').hidden = !ps.length;
-    $('dayThumbs').innerHTML = ps.map(p => `<img src="${photoUrl(p)}" onclick="openPhoto('${p.id}')" alt="Foto">`).join('');
+    $('dayPhotos').hidden = !dayPh.html;
+    $('dayThumbs').innerHTML = dayPh.html;
   } catch (e) {}
 }
 RENDER.fotos = async () => {
@@ -877,14 +918,14 @@ RENDER.fotos = async () => {
 };
 let photoOpen = null;
 async function openPhoto(id) {
-  const ps = await PDB.all(); const p = ps.find(x => x.id === id); if (!p) return;
+  const p = await PDB.get(id); if (!p) return;
   photoOpen = p; $('pImg').src = photoUrl(p);
   $('pInfo').textContent = `${longDate(p.date)}${p.note ? ' · ' + p.note : ''}`;
   $('photoDlg').showModal();
 }
-$('pDelete').onclick = async () => { if (!photoOpen || !confirm('Foto löschen?')) return; await PDB.del(photoOpen.id); $('photoDlg').close(); render(); toast('Foto gelöscht'); };
+$('pDelete').onclick = async () => { if (!photoOpen || !confirm('Foto löschen?')) return; await PDB.del(photoOpen.id); dropPhotoUrl(photoOpen.id); dayPh.k = null; $('photoDlg').close(); render(); toast('Foto gelöscht'); };
 $('pDay').onclick = () => { $('photoDlg').close(); go('tag', { date: photoOpen.date }); };
-async function storePhoto(blob, date, note) { await PDB.put({ id: uid(), date, created: Date.now(), blob, note }); }
+async function storePhoto(blob, date, note) { await PDB.put({ id: uid(), date, created: Date.now(), blob, note }); dayPh.k = null; }
 $('photoCam').addEventListener('change', async ev => {
   const f = ev.target.files[0]; ev.target.value = ''; if (!f) return;
   try { const { blob } = await prepImage(f, 1800); await storePhoto(blob, ui.date, ''); toast('Foto gespeichert'); render(); }
@@ -955,7 +996,9 @@ function exportCSV() {
   const [from, to] = repRange(), num = ms => (ms / H).toFixed(2).replace('.', ',');
   const pay = !!db.settings.pay.wage, money = n => n.toFixed(2).replace('.', ',');
   const out = [['Datum','Wochentag','Beginn','Ende','Pause (Std)','Arbeitszeit (Std)','Arbeitszeit','Soll (Std)','Saldo (Std)','Besonderes / Notiz','Tags', ...(pay ? ['Verdienst (€)'] : [])]];
-  for (const r of reportRows(from, to)) out.push([parseKey(r.k).toLocaleDateString('de-DE'), WD[parseKey(r.k).getDay()], r.start, r.end, num(r.b), num(r.n), dur(r.n), num(r.s), num(r.n - r.s), r.note, r.tags, ...(pay ? [money(earnOf(r.k).total)] : [])]);
+  // Freitext darf in Excel nicht als Formel ausgeführt werden (=, +, -, @ am Anfang)
+  const txt = v => /^[=+\-@\t\r]/.test(v) ? "'" + v : v;
+  for (const r of reportRows(from, to)) out.push([parseKey(r.k).toLocaleDateString('de-DE'), WD[parseKey(r.k).getDay()], r.start, r.end, num(r.b), num(r.n), dur(r.n), num(r.s), num(r.n - r.s), txt(r.note), txt(r.tags), ...(pay ? [money(earnOf(r.k).total)] : [])]);
   const st = rangeStats(from, to);
   out.push([], ['Summe Ist', '', '', '', num(st.brk), num(st.ist), dur(st.ist), num(st.soll), num(st.ist - st.soll), '', '', ...(pay ? [money(rangeEarn(from, to).total)] : [])]);
   const csv = '﻿' + out.map(r => r.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(';')).join('\r\n');
@@ -987,6 +1030,7 @@ RENDER.papierkorb = () => {
 };
 function restoreTrash(id) {
   const t = db.trash.find(x => x.id === id); if (!t) return;
+  if (t.kind === 'entry' && t.item.end == null && active()) { toast('Es läuft schon ein Eintrag – erst ausstempeln'); return; }
   db.trash = db.trash.filter(x => x.id !== id);
   if (t.kind === 'entry') db.entries.push(t.item);
   else { const old = db.specials.find(s => s.date === t.item.date); if (old) trashSpecial(old); db.specials.push(t.item); }
@@ -1045,7 +1089,7 @@ RENDER.settings = () => {
       <label class="check"><input type="checkbox" id="setSavePhotos" ${s.savePhotos ? 'checked' : ''}> Fotos gescannter Zettel unter „Fotos“ aufbewahren</label>
       <label class="check" style="margin-top:12px"><input type="checkbox" id="setCheckLaw" ${s.checkLaw ? 'checked' : ''}> Unter „Prüfen“ auch Arbeitszeitgesetz-Regeln anzeigen (Pausen, max. 10 Std., 11 Std. Ruhezeit)</label></div>
     <div class="card" id="bakCard"><h3>💾 Backup</h3>
-      <p class="muted" style="margin-top:0">Alle Daten bleiben nur auf deinem Handy. Das automatische Backup legt Kopien im Ordner <b>Dokumente/Stempeluhr</b> ab – die bleiben auch erhalten, wenn du die App deinstallierst oder das Handy zurücksetzt (dann Ordner vorher auf PC/Cloud kopieren). Fotos sind nicht im Backup.</p>
+      <p class="muted" style="margin-top:0">Alle Daten bleiben nur auf deinem Handy. Das automatische Backup legt Kopien im Ordner <b>Dokumente/Stempeluhr</b> ab – die bleiben auch erhalten, wenn du die App deinstallierst oder das Handy zurücksetzt (dann Ordner vorher auf PC/Cloud kopieren). Fotos sind nicht im Backup. Die Dateien sind nicht verschlüsselt – auf Android 10 und älter können andere Apps mit Speicherzugriff sie lesen.</p>
       <label>Automatisches Backup</label>
       <select id="bakMode">${[['off', 'aus'], ['daily', 'täglich'], ['weekly', 'wöchentlich']].map(([v, n]) => `<option value="${v}" ${s.backup.mode === v ? 'selected' : ''}>${n}</option>`).join('')}</select>
       <div ${s.backup.mode === 'off' ? 'hidden' : ''}><label>Wie viele Backups behalten</label><input type="number" id="bakKeep" min="1" max="100" step="1" value="${s.backup.keep}" style="width:90px"></div>
@@ -1063,7 +1107,8 @@ RENDER.settings = () => {
 };
 $('v-settings').addEventListener('change', async ev => {
   const s = db.settings, r = s.reminders, num = (id, f) => $(id) ? (parseFloat($(id).value) || 0) : f;
-  const c = schedOf(todayKey());
+  const c = schedOf(todayKey()), today = todayKey();
+  const sollOld = { sollMode: c.sollMode, target: c.target, weekHours: c.weekHours, days: [...c.days] };
   if ($('setTarget')) c.target = num('setTarget', c.target);
   if ($('setWeekHours')) c.weekHours = num('setWeekHours', c.weekHours);
   if ($('setStartBalance')) s.startBalance = num('setStartBalance', s.startBalance);
@@ -1076,9 +1121,17 @@ $('v-settings').addEventListener('change', async ev => {
   s.backup.mode = $('bakMode').value; s.backup.keep = Math.max(1, Math.min(100, Math.round(num('bakKeep', 14)) || 14));
   if (hadBak === 'off' && s.backup.mode !== 'off') setTimeout(() => autoBackup(true), 300);
   const hadWage = !!s.pay.wage;
-  Object.assign(s.pay, { wage: Math.max(0, parseFloat(($('payWage').value || '').replace(',', '.')) || 0), paidAbsence: $('payAbs').checked,
+  Object.assign(s.pay, { wage: Math.max(0, parseNum($('payWage').value)), paidAbsence: $('payAbs').checked,
     sunPct: num('paySun', 0), holPct: num('payHol', 0), limit: num('payLimit', 0) });
   c.days = [...document.querySelectorAll('#v-settings [data-day]:checked')].map(i => +i.dataset.day);
+  // Grundmodell mit vorhandener Historie geändert: sonst würde das ganze Stundenkonto still rückwirkend neu berechnet
+  const sollChanged = c.target !== sollOld.target || c.weekHours !== sollOld.weekHours || c.days.join() !== sollOld.days.join();
+  if (sollChanged && c === db.settings && idx().first && idx().first < today
+    && confirm('Arbeitszeit geändert. Ab heute gelten lassen?\n\nOK = ab heute (frühere Tage behalten ihr Soll)\nAbbrechen = rückwirkend für alle Tage')) {
+    db.schedules.push({ id: uid(), from: today, sollMode: c.sollMode, target: c.target, weekHours: c.weekHours, days: [...c.days] });
+    db.schedules.sort((a, b) => a.from < b.from ? -1 : 1);
+    Object.assign(c, sollOld);
+  }
   const wantNotif = (!r.daily && $('remDaily').checked) || (!r.clockOut && $('remOut').checked) || (!r.pause && $('remPause').checked);
   Object.assign(r, { daily: $('remDaily').checked, time: $('remTime').value || '18:00', onlyWorkdays: $('remWork').checked, skipIfEntered: $('remSkip').checked,
     clockOut: $('remOut').checked, clockOutHours: num('remOutH', 9) || 9, pause: $('remPause').checked, pauseMin: num('remPauseM', 30) || 30 });
@@ -1115,7 +1168,7 @@ function openSched(id) {
 $('schMode').onchange = () => { $('schHours').value = $('schMode').value === 'week' ? 40 : 8; };
 $('schedForm').addEventListener('submit', ev => {
   ev.preventDefault();
-  const hours = parseFloat(String($('schHours').value).replace(',', '.')) || 0, mode = $('schMode').value;
+  const hours = parseNum($('schHours').value), mode = $('schMode').value;
   const data = { sollMode: mode, days: [...document.querySelectorAll('#schDays [data-sday]:checked')].map(i => +i.dataset.sday) };
   if (mode === 'week') data.weekHours = hours; else data.target = hours;
   if (schedEditing === 'base') Object.assign(db.settings, data);
@@ -1167,20 +1220,22 @@ function openEdit(id, key) {
 $('editForm').addEventListener('submit', ev => {
   ev.preventDefault();
   const key = $('eDate').value, start = fromKeyTime(key, $('eStart').value), endV = $('eEnd').value;
-  const fix = t => (t < start ? t + DAY : t);
-  const end = endV ? fix(fromKeyTime(key, endV)) : null;
+  // Uhrzeit vor Beginn = Folgetag; über den Kalendertag rechnen, nicht +24 h (Zeitumstellung)
+  const at = v => { const t = fromKeyTime(key, v); return t < start ? fromKeyTime(addDays(key, 1), v) : t; };
+  const end = endV ? at(endV) : null;
   if (end == null && db.entries.some(x => x.end == null && x.id !== editingId)) { toast('Es läuft schon ein anderer Eintrag'); return; }
   const breaks = [];
   for (const r of $('eBreaks').querySelectorAll('.breakrow')) {
     const [a, b] = r.querySelectorAll('input'); if (!a.value) continue;
-    const bs = fix(fromKeyTime(key, a.value)), be = b.value ? fix(fromKeyTime(key, b.value)) : null;
+    const bs = at(a.value), be = b.value ? at(b.value) : null;
     if (be != null && be < bs) { toast('Pausenende liegt vor Pausenbeginn'); return; }
     if (be == null && end != null) { toast('Pause braucht ein Ende'); return; }
     breaks.push({ start: bs, end: be });
   }
   breaks.sort((x, y) => x.start - y.start);
   const data = { start, end, breaks, note: $('eNote').value.trim(), tags: editTags };
-  if (editingId) Object.assign(db.entries.find(x => x.id === editingId), data); else db.entries.push({ id: uid(), ...data });
+  const old = editingId && db.entries.find(x => x.id === editingId);
+  if (old) Object.assign(old, data); else db.entries.push({ id: uid(), ...data }); // Eintrag inzwischen gelöscht (z.B. per Scan ersetzt) → neu anlegen
   $('editDlg').close(); ui.date = key; save(); toast('Gespeichert');
 });
 $('eDelete').onclick = () => {
@@ -1275,11 +1330,13 @@ $('importFile').addEventListener('change', async ev => {
     const d = JSON.parse(await f.text());
     if (!Array.isArray(d.entries)) throw new Error('Keine gültige Backup-Datei');
     if (!confirm(`Backup mit ${d.entries.length} Einträgen laden? Aktuelle Daten werden ersetzt.`)) return;
-    localStorage.setItem(KEY, JSON.stringify(d)); db = load(); save(); toast('Backup geladen');
+    if (FS() && !(await autoBackup(true)) && !confirm('Sicherheits-Backup der aktuellen Daten fehlgeschlagen. Trotzdem laden?')) return;
+    applyBackup(d);
   } catch (e) { toast('Fehler: ' + e.message); }
 });
-function wipeAll() {
+async function wipeAll() {
   if (!confirm('Wirklich ALLE Einträge löschen?') || !confirm('Sicher? Das kann nicht rückgängig gemacht werden.')) return;
+  if (FS()) await autoBackup(true); // letzte Kopie in Dokumente/Stempeluhr, falls es doch ein Versehen war
   localStorage.removeItem(KEY); db = load(); save(); toast('Alles gelöscht');
 }
 
@@ -1302,8 +1359,8 @@ async function bakPermission(ask) {
 let _bakRunning = false;
 async function autoBackup(manual = false) {
   const fs = FS(), b = db.settings.backup;
-  if (!fs) { if (manual) toast('Geht nur in der installierten App – nutze „Backup teilen / speichern“'); return; }
-  if (_bakRunning || (!manual && b.mode === 'off')) return;
+  if (!fs) { if (manual) toast('Geht nur in der installierten App – nutze „Backup teilen / speichern“'); return false; }
+  if (_bakRunning || (!manual && b.mode === 'off')) return false;
   const json = JSON.stringify(db), hash = hashStr(json), m = bakMeta(), now = Date.now();
   if (!manual) {
     if (m.hash === hash) return; // nichts geändert
@@ -1317,9 +1374,11 @@ async function autoBackup(manual = false) {
     localStorage.setItem(BAK_META, JSON.stringify({ last: now, hash, file }));
     await pruneBackups().catch(() => {});
     if (manual) toast('Backup gespeichert in Dokumente/Stempeluhr');
+    return true;
   } catch (e) {
     localStorage.setItem(BAK_META, JSON.stringify({ ...m, error: e.message || String(e) }));
     if (manual) toast('Backup fehlgeschlagen: ' + (e.message || e));
+    return false;
   } finally {
     _bakRunning = false;
     if ($('bakInfo')) $('bakInfo').innerHTML = backupInfo();
@@ -1340,7 +1399,7 @@ async function listAutoBackups() {
   try { files = await autoBackupFiles(); } catch (e) {}
   el.innerHTML = `<div style="margin-top:12px">${files.map(f => {
     const m = f.match(/(\d{4}-\d\d-\d\d)_(\d\d)(\d\d)/);
-    return `<div class="row"><span>${m ? `${shortDate(m[1])} ${m[1].slice(0, 4)}, ${m[2]}:${m[3]}` : esc(f)}</span><button class="small" onclick="restoreAutoBackup('${esc(f)}')">Laden</button></div>`;
+    return `<div class="row"><span>${m ? `${shortDate(m[1])} ${m[1].slice(0, 4)}, ${m[2]}:${m[3]}` : esc(f)}</span><button class="small" data-bak="${esc(f)}" onclick="restoreAutoBackup(this.dataset.bak)">Laden</button></div>`;
   }).join('') || '<p class="muted">Keine automatischen Backups gefunden.</p>'}
     <p class="muted">Nach einer Neuinstallation sieht die App ältere Backups nicht mehr – dann „Backup-Datei laden“ tippen und die Datei unter Dokumente/Stempeluhr auswählen.</p></div>`;
 }
@@ -1350,8 +1409,8 @@ async function restoreAutoBackup(file) {
     const d = JSON.parse(r.data);
     if (!Array.isArray(d.entries)) throw new Error('Keine gültige Backup-Datei');
     if (!confirm(`Backup vom ${file.slice(16, 26)} mit ${d.entries.length} Einträgen laden? Aktuelle Daten werden ersetzt (vorher wird noch ein Backup gemacht).`)) return;
-    await autoBackup(true);
-    localStorage.setItem(KEY, JSON.stringify(d)); db = load(); save(); toast('Backup geladen');
+    if (!(await autoBackup(true)) && !confirm('Sicherheits-Backup der aktuellen Daten fehlgeschlagen. Trotzdem laden?')) return;
+    applyBackup(d);
   } catch (e) { toast('Fehler: ' + (e.message || e)); }
 }
 
@@ -1400,13 +1459,21 @@ function plannedReminders(now = Date.now()) {
   if (b && r.pause) { const at = b.start + r.pauseMin * M; if (at > now) list.push({ id: 2001, title: 'Pause vorbei ☕', body: `Deine Pause läuft seit ${hm(b.start)} (${r.pauseMin} Min.).`, schedule: { at: new Date(at), allowWhileIdle: true } }); }
   return list;
 }
-function showRemInfo(list = plannedReminders()) { if (!$('remInfo')) return; const n = list.find(x => x.id < 2000); $('remInfo').textContent = n ? `Nächste Erinnerung: ${shortDate(dateKey(n.schedule.at))} um ${hm(n.schedule.at)}` : (db.settings.reminders.daily ? 'Keine Erinnerung in den nächsten 30 Tagen geplant' : ''); }
+let exactOk = true; // Android 12+: ohne „Wecker und Erinnerungen“ kommen Benachrichtigungen evtl. Minuten zu spät
+function showRemInfo(list = plannedReminders()) {
+  if (!$('remInfo')) return; const n = list.find(x => x.id < 2000);
+  $('remInfo').innerHTML = esc(n ? `Nächste Erinnerung: ${shortDate(dateKey(n.schedule.at))} um ${hm(n.schedule.at)}` : (db.settings.reminders.daily ? 'Keine Erinnerung in den nächsten 30 Tagen geplant' : ''))
+    + (list.length && !exactOk ? '<br>⚠️ Erinnerungen kommen evtl. ungenau. <a href="#" onclick="LN().changeExactNotificationSetting().then(scheduleReminders);return false">Genaue Uhrzeit erlauben</a>' : '');
+}
 async function doScheduleReminders() {
   const list = plannedReminders();
   showRemInfo(list);
   const p = LN(); if (!p) return;
+  try { exactOk = (await p.checkExactNotificationSetting()).exact_alarm === 'granted'; } catch (e) { exactOk = true; }
+  showRemInfo(list);
   const pend = await p.getPending();
-  if (pend.notifications?.length) await p.cancel({ notifications: pend.notifications.map(n => ({ id: n.id })) });
+  const old = (pend.notifications || []).filter(n => n.id !== 3000); // Test-Benachrichtigung nicht wegplanen
+  if (old.length) await p.cancel({ notifications: old.map(n => ({ id: n.id })) });
   if (!list.length) return;
   const perm = await p.checkPermissions(); if (perm.display !== 'granted') return;
   await p.schedule({ notifications: list });
@@ -1435,7 +1502,13 @@ if (native() && window.Capacitor.Plugins.App) {
 if (!location.hash) history.replaceState(null, '', '#tag');
 show();
 scheduleReminders();
-setInterval(() => { if (ui.view === 'tag' && !document.querySelector('dialog[open]')) render(); }, 15000);
+// Live-Zeit: nur neu zeichnen, wenn ein Eintrag läuft oder der Tag gewechselt hat, und nicht mitten in einer Eingabe
+let _lastTick = todayKey();
+setInterval(() => {
+  const dayChanged = _lastTick !== todayKey(); _lastTick = todayKey();
+  const busy = document.querySelector('dialog[open]') || $('v-tag').contains(document.activeElement);
+  if (ui.view === 'tag' && !busy && (active() || dayChanged)) render();
+}, 15000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !document.querySelector('dialog[open]')) { if (ui.view === 'tag' && ui.date < todayKey() && active()) ui.date = todayKey(); render(); } });
 if (db.settings.autoUpdate && window.APP_BUILD) setTimeout(() => checkUpdate(false), 3000);
 setTimeout(() => autoBackup(false), 6000);
