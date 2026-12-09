@@ -332,7 +332,7 @@ RENDER.menu = () => {
       ${tile('tags', 'Tags')}${tile('diagramm', 'Diagramm')}${tile('inkonsistent', 'Prüfen', null, n ? (n > 99 ? '99+' : n) : '')}${tile('fotos', 'Fotos')}
       ${tile('lohn', 'Verdienst', db.settings.pay.wage ? "go('monat')" : "go('settings');setTimeout(()=>$('payCard')?.scrollIntoView({behavior:'smooth'}),80)")}${tile('netto', 'Brutto / Netto')}${tile('auszug', 'Auszug')}${tile('papierkorb', 'Papierkorb', null, db.trash.length || '')}</div>
     <div class="sec">MEHR</div>
-    <div class="tiles">${tile('scan', 'Zettel fotografieren', 'scanPick(true)')}${tile('fotos', 'Zettel aus Galerie', 'scanPick(false)')}
+    <div class="tiles">${tile('scan', 'Zettel fotografieren', 'scanPick(true)')}${tile('fotos', 'Zettel aus Galerie', 'scanPick(false)')}${tile('auszug', 'Monatsabrechnung (PDF) laden', "$('azbFile').click()")}
       ${tile('glocke', 'Erinnerungen', "go('settings');setTimeout(()=>$('remCard')?.scrollIntoView({behavior:'smooth'}),80)")}${tile('settings', 'Einstellungen')}
       ${tile('hilfe', 'Hilfe', "openLink('https://github.com/Barry2040/stempeluhr#readme')")}</div>`;
 };
@@ -1313,7 +1313,11 @@ async function scanFile(file) {
   const res = await TextRecognition.processImage({ path: uri });
   const rows = ocrRows(res);
   $('scanRaw').textContent = rows.join('\n');
-  scanDays = parseTimesheet(rows).map(d => {
+  scanDays = markScan(parseTimesheet(rows));
+  showScan();
+}
+function markScan(list) {
+  return list.map(d => {
     const existing = entriesOf(d.key), exNet = existing.reduce((s, e) => s + calc(e).net, 0), running = existing.some(e => e.end == null);
     let status, checked;
     if (!existing.length) { status = 'neu'; checked = true; }
@@ -1322,15 +1326,30 @@ async function scanFile(file) {
     else { status = `ersetzt vorhandene ${dur(exNet)}`; checked = true; }
     return { ...d, status, checked, running };
   });
+}
+// Monatsbericht des Arbeitgebers (PDF) einlesen – Stempelzeiten und Dienstplan
+async function azbFile(file) {
+  toast('Abrechnung wird gelesen …');
+  const pdfjs = await import('./vendor/pdfjs/pdf.min.js');
+  pdfjs.GlobalWorkerOptions.workerSrc = './vendor/pdfjs/pdf.worker.min.js';
+  const doc = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()), verbosity: 0 }).promise;
+  const tokens = [];
+  for (let p = 1; p <= doc.numPages; p++) tokens.push(...(await (await doc.getPage(p)).getTextContent()).items.map(i => i.str).filter(x => x.trim()));
+  $('scanRaw').textContent = tokens.join(' | ');
+  scanBlob = null;
+  scanDays = markScan(parseAzb(tokens));
+  if (scanDays.some(d => d.plan) && !db.settings.planClamp && confirm('Die Abrechnung enthält deinen Dienstplan. Auch so rechnen wie dein Arbeitgeber (vor Schichtbeginn zählt nicht, Stunden als Dezimalzahl)?')) {
+    db.settings.planClamp = db.settings.decimalHours = db.settings.autoBreak = true;
+  }
   showScan();
 }
 function showScan() {
   $('scanInfo').textContent = scanDays.length
-    ? 'Haken = wird übernommen.' + (scanDays.some(d => d.suspicious) ? ' Gelb markierte Tage bitte prüfen – die Summe passt nicht zum Zettel.' : ' Alle Tagessummen stimmen mit dem Zettel überein ✓')
+    ? 'Haken = wird übernommen.' + (scanDays.some(d => d.paid != null) ? ' Gebucht werden deine echten Stempelzeiten; „Abrechnung“ zeigt die Stunden laut Arbeitgeber.' : scanDays.some(d => d.suspicious) ? ' Gelb markierte Tage bitte prüfen – die Summe passt nicht zum Zettel.' : ' Alle Tagessummen stimmen mit dem Zettel überein ✓')
     : 'Keine Arbeitszeiten erkannt. Tipp: Zettel flach hinlegen, gutes Licht, ganz im Bild.';
   $('scanList').innerHTML = scanDays.map((d, i) => `<label class="row check" style="margin:0;${d.suspicious ? 'background:rgba(217,119,6,.15);border-radius:8px;padding:10px 6px' : ''}">
       <input type="checkbox" data-i="${i}" ${d.checked ? 'checked' : ''} ${d.running ? 'disabled' : ''}>
-      <div style="flex:1"><b>${shortDate(d.key)}</b> <span class="t">${dur(d.net)}</span>${d.suspicious ? ` <span class="chip">Zettel: ${dur(d.printedNet)}</span>` : ''}
+      <div style="flex:1"><b>${shortDate(d.key)}</b> <span class="t">${d.paid != null ? 'gestempelt ' : ''}${dur(d.net)}</span>${d.paid != null ? ` <span class="chip">Abrechnung ${d.paid.toFixed(2).replace('.', ',')}</span>` : ''}${d.plan ? ` <span class="muted">📋 ${fmtPlan(d.plan)}</span>` : ''}${d.suspicious ? ` <span class="chip">Zettel: ${dur(d.printedNet)}</span>` : ''}
       <div class="muted">${d.segments.map(s => `${hm(s.start)}–${hm(s.end)}`).join(', ')}</div><div class="muted">${d.status}</div></div></label>`).join('');
   $('scanOk').disabled = !scanDays.length;
   $('scanDlg').showModal();
@@ -1341,7 +1360,8 @@ $('scanForm').addEventListener('submit', async ev => {
   const sel = scanDays.filter(d => d.checked && !d.running);
   for (const d of sel) {
     entriesOf(d.key).forEach(trashEntry);
-    db.entries.push({ id: uid(), tags: [], ...dayToEntry(d) });
+    db.entries.push({ id: uid(), tags: [], ...dayToEntry(d), ...(d.paid != null ? { note: 'Abrechnung' } : {}) });
+    if (d.plan) db.plans[d.key] = d.plan;
   }
   $('scanDlg').close();
   if (sel.length) ui.date = sel[sel.length - 1].key;
@@ -1349,6 +1369,10 @@ $('scanForm').addEventListener('submit', async ev => {
   if (scanBlob && db.settings.savePhotos && scanDays.length) { try { await storePhoto(scanBlob, scanDays[scanDays.length - 1].key, 'Stundenzettel'); render(); } catch (e) {} }
   toast(sel.length ? `${sel.length} Tag(e) übernommen` : 'Nichts übernommen');
   if (sel.length && ui.view !== 'tag') go('tag');
+});
+$('azbFile').addEventListener('change', ev => {
+  const f = ev.target.files[0]; ev.target.value = '';
+  if (f) azbFile(f).catch(e => toast('Abrechnung nicht lesbar: ' + (e.message || e)));
 });
 for (const id of ['scanCam', 'scanGal']) $(id).addEventListener('change', ev => {
   const f = ev.target.files[0]; ev.target.value = '';

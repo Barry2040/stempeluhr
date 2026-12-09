@@ -99,4 +99,38 @@ function dayToEntry(d) {
   return { start: s[0].start, end: s[s.length - 1].end, breaks, note: 'Scan' };
 }
 
-if (typeof module !== 'undefined') module.exports = { ocrRows, parseTimesheet, dayToEntry, digitize };
+// Monatsbericht der Zeiterfassung („Detaillierter Stempelzeitenbericht“, PDF) – Textstücke in Lesereihenfolge.
+// Je Tag: Plan-Von, Tag, Plan-Bis; Stempel als Art (K / P (G) / G) + Zeit, korrigierte Zeit mit Original in Klammern;
+// erste Dezimalzahl nach dem Tag = „Summe AZ“ des Arbeitgebers. Gebucht werden die echten (originalen) Stempelzeiten.
+function parseAzb(tokens) {
+  const per = tokens.join(' ').match(/Zeitraum:\s*(\d{1,2})\/(20\d\d)/);
+  if (!per) return [];
+  const y = +per[2], mo = +per[1] - 1, T = /^\d\d:\d\d$/, pad = n => String(n).padStart(2, '0');
+  const at = (d, t) => { const [h, mi] = t.split(':').map(Number); return new Date(y, mo, d, h, mi).getTime(); };
+  const days = []; let cur = null;
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i].trim();
+    if (T.test(t) && /^\d{1,2}$/.test(tokens[i + 1]?.trim()) && T.test(tokens[i + 2]?.trim()) && +tokens[i + 1] >= 1 && +tokens[i + 1] <= 31) {
+      const d = +tokens[i + 1], to = tokens[i + 2].trim();
+      cur = { d, plan: t === '00:00' && to === '00:00' ? null : { from: t, to }, stamps: [], paid: null };
+      days.push(cur); i += 2; continue;
+    }
+    if (!cur) continue;
+    const z = /^(K|G|P \(G\))$/.test(t) && (tokens[i + 1] || '').trim().match(/^(\d\d:\d\d)(?: \((\d\d:\d\d)\))?$/);
+    if (z) { cur.stamps.push({ art: t[0], time: z[2] || z[1] }); i++; continue; }
+    if (cur.paid == null && /^-?\d+,\d\d$/.test(t)) cur.paid = parseFloat(t.replace(',', '.'));
+  }
+  return days.map(c => {
+    const segments = []; let open = null;
+    for (const s of c.stamps) {
+      if (s.art === 'K') { if (open == null) open = at(c.d, s.time); continue; }
+      if (open == null) continue;
+      let end = at(c.d, s.time); if (end <= open) end = new Date(end).setDate(new Date(end).getDate() + 1); // über Mitternacht
+      segments.push({ start: open, end }); open = null;
+    }
+    return { key: `${y}-${pad(mo + 1)}-${pad(c.d)}`, segments, plan: c.plan, paid: c.paid, printedNet: null, suspicious: false,
+      net: segments.reduce((a, x) => a + x.end - x.start, 0) };
+  }).filter(d => d.segments.length);
+}
+
+if (typeof module !== 'undefined') module.exports = { ocrRows, parseTimesheet, dayToEntry, digitize, parseAzb };

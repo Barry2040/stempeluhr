@@ -45,3 +45,20 @@ test('Scan: Nachtschicht in der Nacht der Zeitumstellung endet zur gedruckten Uh
   assert.equal(end.getDate(), 25);
   assert.equal(d.net, 9 * 3600000); // Uhr wird um 3 Uhr zurückgestellt: 9 echte Stunden
 });
+
+test('Monatsabrechnung (PDF-Text): echte Stempelzeiten, Plan und Summe des Arbeitgebers', () => {
+  const { parseAzb } = require('../www/scan.js');
+  // Ausschnitt in Lesereihenfolge wie pdf.js ihn liefert (Tag 2: korrigierte Zeiten mit Original in Klammern; Tag 7: frei; Tag 18: zu spät, ohne Korrektur)
+  const t = ['Zeitraum: 11/2026', 'Plan-Zeiten', 'Von', 'Tag', 'Bis', 'Art**', 'Zeit',
+    'Alten Bahnhof V', '0', '10:00', '2', '17:00', 'K', '10:00 (09:53)', 'V', '0(A)', '10:00', '0', '6,50', '-0,50', '-0,50', 'AK', '14:05', 'P (G)', '14:05',
+    'V', 'P', '14:05', 'AK', '14:29', 'K', '14:29', 'V', 'A', '14:29', '17:00', 'G', '17:00 (17:05)', 'AK',
+    '00', '00:00', '7', '00:00', '00:00', '00', '0,00', '0,00', '-0,50',
+    '0', '12:00', '18', '20:15', 'K', '12:02', '0(A)', '12:02', '0', '7,70', '0,70', '0,62', 'AK', '16:03', 'P (G)', '16:03', 'P', '16:03', '16:34', 'K', '16:34', 'A', '16:34', '20:15', 'G', '20:15 (20:18)'];
+  const d = parseAzb(t), hm = x => new Date(x).toTimeString().slice(0, 5);
+  assert.deepEqual(d.map(x => x.key), ['2026-11-02', '2026-11-18']);
+  assert.deepEqual(d[0].segments.map(s => hm(s.start) + '-' + hm(s.end)), ['09:53-14:05', '14:29-17:05']);
+  assert.deepEqual(d[0].plan, { from: '10:00', to: '17:00' });
+  assert.equal(d[0].paid, 6.5);
+  assert.deepEqual(d[1].segments.map(s => hm(s.start) + '-' + hm(s.end)), ['12:02-16:03', '16:34-20:18']);
+  assert.equal(d[1].paid, 7.7);
+});
