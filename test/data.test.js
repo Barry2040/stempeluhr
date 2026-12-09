@@ -51,3 +51,8 @@ test('gültige Daten bleiben unverändert', () => {
 test('kein Objekt ergibt leere Grunddaten', () => {
   for (const x of [null, 'abc', [], 42]) assert.equal(normalizeDb(x, DEF).entries.length, 0);
 });
+
+test('Dienstplan: nur gültige Datums- und Uhrzeitwerte bleiben', () => {
+  const d = normalizeDb({ plans: { '2026-11-02': { from: '10:00', to: '17:00' }, '2026-11-03': { from: "10:00'><x>", to: '17:00' }, 'x': { from: '10:00', to: '11:00' }, '2026-11-04': { from: '25:00', to: '17:00' } } }, DEF);
+  assert.deepEqual(d.plans, { '2026-11-02': { from: '10:00', to: '17:00' } });
+});

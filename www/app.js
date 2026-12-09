@@ -6,7 +6,7 @@ const DEFAULT_BACKUP = { mode: 'daily', keep: 14 };
 const DEFAULT_NET = { klasse: 1, kinder: 0, kirche: false, kinderlos: true, pvKinder: 0, zusatz: 2.9, rvBefreit: true, mode: 'wage', fixed: 0 };
 const DEFAULT_PAY = { wage: 0, paidAbsence: true, sunPct: 0, holPct: 0, limit: 0 };
 const DEFAULT_SETTINGS = { target: 8, days: [1,2,3,4,5], autoBreak: false, startBalance: 0, autoUpdate: true, land: '', vacation: 30, savePhotos: true, checkLaw: true,
-  sollMode: 'day', weekHours: 40, balanceMode: 'total', skipBuild: 0, reminders: DEFAULT_REMINDERS, pay: DEFAULT_PAY, backup: DEFAULT_BACKUP, net: DEFAULT_NET };
+  sollMode: 'day', weekHours: 40, balanceMode: 'total', skipBuild: 0, planClamp: false, decimalHours: false, reminders: DEFAULT_REMINDERS, pay: DEFAULT_PAY, backup: DEFAULT_BACKUP, net: DEFAULT_NET };
 let db = load();
 function load() {
   const raw = localStorage.getItem(KEY);
@@ -37,13 +37,14 @@ const todayKey = () => dateKey(Date.now());
 const parseKey = k => { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d); };
 const addDays = (k, n) => { const d = parseKey(k); d.setDate(d.getDate() + n); return dateKey(d); };
 const hm = ts => { const d = new Date(ts); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
-function dur(ms, signed = false) {
+// clock = immer Uhrzeit-Format (Live-Uhr); sonst wahlweise Dezimalstunden wie auf der Lohnabrechnung (7:28 → 7,47)
+function dur(ms, signed = false, clock = false) {
   const neg = ms < 0; ms = Math.abs(ms);
   const tot = Math.floor(ms / M + 1e-9);
-  const s = `${Math.floor(tot / 60)}:${pad(tot % 60)}`;
+  const s = !clock && db.settings.decimalHours ? (tot / 60).toFixed(2).replace('.', ',') : `${Math.floor(tot / 60)}:${pad(tot % 60)}`;
   return signed ? (tot === 0 ? '±' : neg ? '−' : '+') + s : (neg ? '−' : '') + s;
 }
-const durHM = ms => { const t = Math.floor(Math.abs(ms) / M); return `${ms < 0 ? '−' : ''}${pad(Math.floor(t / 60))}h ${pad(t % 60)}m`; };
+const durHM = ms => { const t = Math.floor(Math.abs(ms) / M); if (db.settings.decimalHours) return `${ms < 0 ? '−' : ''}${(t / 60).toFixed(2).replace('.', ',')} Std.`; return `${ms < 0 ? '−' : ''}${pad(Math.floor(t / 60))}h ${pad(t % 60)}m`; };
 const fromKeyTime = (key, t) => { const d = parseKey(key); const [h, mi] = t.split(':').map(Number); d.setHours(h, mi, 0, 0); return d.getTime(); };
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const WD = ['So','Mo','Di','Mi','Do','Fr','Sa'];
@@ -96,15 +97,32 @@ const entriesOf = k => idx().e.get(k) || [];
 const specialOf = k => idx().s.get(k) || null;
 const holidayOf = k => holidayName(k, db.settings.land);
 // Pausen eines Eintrags auf die Arbeitszeit begrenzen und Überschneidungen zusammenführen (sonst doppelt abgezogen)
+// Dienstplan des Tages k als [Beginn, Ende] in ms (Ende vor Beginn = über Mitternacht), sonst null
+function planWin(k) {
+  const p = db.plans[k]; if (!p) return null;
+  const a = fromKeyTime(k, p.from), b = fromKeyTime(k, p.to);
+  return [a, b > a ? b : fromKeyTime(addDays(k, 1), p.to)];
+}
+const fmtPlan = p => `${p.from}–${p.to}`;
+// Gewertete Zeit eines Eintrags. Mit „Wie mein Arbeitgeber rechnet“: auf volle Minuten,
+// vor Schichtbeginn gestempelt zählt ab Beginn, nach Schichtende nur bis Ende (zu spät kommen zählt wie gestempelt)
+function effBounds(e, now = Date.now()) {
+  let s = e.start, en = e.end ?? now;
+  if (!db.settings.planClamp) return [s, en];
+  s = Math.floor(s / M) * M; if (e.end != null) en = Math.floor(en / M) * M;
+  const p = planWin(dateKey(e.start));
+  if (p) { if (s < p[0] && en > p[0]) s = p[0]; if (e.end != null && en > p[1] && s < p[1]) en = p[1]; }
+  return [s, Math.max(s, en)];
+}
 function breakSpans(e, now = Date.now()) {
-  const end = e.end ?? now, out = [];
-  const list = e.breaks.map(b => [Math.max(b.start, e.start), Math.min(b.end ?? now, end)]).filter(([a, b]) => b > a).sort((x, y) => x[0] - y[0]);
+  const [st, end] = effBounds(e, now), out = [], fm = t => db.settings.planClamp ? Math.floor(t / M) * M : t;
+  const list = e.breaks.map(b => [Math.max(fm(b.start), st), Math.min(b.end == null ? now : fm(b.end), end)]).filter(([a, b]) => b > a).sort((x, y) => x[0] - y[0]);
   for (const s of list) { const l = out[out.length - 1]; if (l && s[0] <= l[1]) l[1] = Math.max(l[1], s[1]); else out.push(s); }
   return out;
 }
 // Ein Eintrag für sich (ohne automatische Mindestpause – die gilt pro Tag, siehe dayCalc)
 function calc(e, now = Date.now()) {
-  const gross = Math.max(0, (e.end ?? now) - e.start);
+  const [st, en] = effBounds(e, now), gross = Math.max(0, en - st);
   const brk = Math.min(gross, breakSpans(e, now).reduce((s, [a, b]) => s + b - a, 0));
   return { gross, brk, net: gross - brk };
 }
@@ -131,7 +149,7 @@ const brkOf = (k, now) => dayCalc(k, now).brk;
 // Arbeitszeit eines Eintrags, die in den Kalendertag k fällt (für Zuschläge bei Nachtschichten über Mitternacht)
 function workIn(e, k, now = Date.now()) {
   const d0 = parseKey(k).getTime(), d1 = parseKey(addDays(k, 1)).getTime(), clip = (a, b) => Math.max(0, Math.min(b, d1) - Math.max(a, d0));
-  return Math.max(0, clip(e.start, e.end ?? now) - breakSpans(e, now).reduce((s, [a, b]) => s + clip(a, b), 0));
+  return Math.max(0, clip(...effBounds(e, now)) - breakSpans(e, now).reduce((s, [a, b]) => s + clip(a, b), 0));
 }
 // Soll pro Arbeitstag: direkt eingestellt oder Wochenstunden gleichmäßig auf die Arbeitstage verteilt
 // Arbeitszeit-Modell, das am Tag k gilt: die letzte Änderung mit from <= k, sonst das Grundmodell aus den Einstellungen
@@ -330,8 +348,9 @@ function timelineHTML(e, now) {
       : `<div class="tl-seg pause run">Pause läuft · <span class="t">${durHM(now - p.t)}</span></div>`);
   }
   const tags = e.tags.map(tagChip).join('');
+  const [es, ee] = effBounds(e, now), clamped = e.end != null && (hm(es) !== hm(e.start) || hm(ee) !== hm(e.end));
   const meta = (tags || e.note) ? `<div class="tl-meta">${tags}${e.note ? `<div class="muted">${esc(e.note)}</div>` : ''}</div>` : '';
-  return `<div class="tl click" onclick="openEdit('${e.id}')">${parts.join('')}${meta}<div class="tl-meta muted">Netto ${dur(c.net)} · Pause ${dur(c.brk)} · antippen zum Bearbeiten</div></div>`;
+  return `<div class="tl click" onclick="openEdit('${e.id}')">${parts.join('')}${meta}<div class="tl-meta muted">${clamped ? `Gewertet ${hm(es)}–${hm(ee)} (Dienstplan) · ` : ''}Netto ${dur(c.net)} · Pause ${dur(c.brk)} · antippen zum Bearbeiten</div></div>`;
 }
 function tagChip(id) { const t = db.tags.find(x => x.id === id); return t ? `<span class="chip" style="background:${t.color}33;color:${t.color}">${esc(t.name)}</span>` : ''; }
 RENDER.tag = () => {
@@ -347,7 +366,7 @@ RENDER.tag = () => {
     const since = e && dateKey(e.start) !== k ? ` (${shortDate(dateKey(e.start))})` : '';
     clock = `<div class="card clock">
       <div class="state"><span class="dot ${mode === 'off' ? '' : mode}"></span>${mode === 'off' ? 'Nicht eingestempelt' : mode === 'work' ? 'Bei der Arbeit seit ' + hm(e.start) + since : 'Pause seit ' + hm(b.start)}</div>
-      <div class="big">${mode === 'pause' ? dur(now - b.start) : dur(e && since ? calc(e, now).net : net)}</div>
+      <div class="big">${mode === 'pause' ? dur(now - b.start, false, true) : dur(e && since ? calc(e, now).net : net, false, true)}</div>
       <div class="btns">${mode === 'off' ? `<button class="primary full" style="font-size:18px;padding:16px" onclick="clockIn()">Einstempeln</button>`
         : mode === 'work' ? `<button class="warn" onclick="breakStart()">Pause</button><button class="danger" onclick="clockOut()">Ausstempeln</button>`
         : `<button class="primary" onclick="breakEnd()">Pause beenden</button><button class="danger" onclick="clockOut()">Ausstempeln</button>`}</div>
@@ -369,6 +388,7 @@ RENDER.tag = () => {
       <div><span>${weekMode ? 'Wochenkonto' : 'Stundenkonto'}</span><b class="${cls(bal)}">${bal >= 0 ? '+' : ''}${durHM(bal)}</b></div>
     </div>
     ${clock}${specCard}
+    ${db.settings.planClamp ? `<div class="card click" onclick="openPlan(mondayOf(ui.date))" style="padding:12px 16px;display:flex;justify-content:space-between"><span>📋 Schicht laut Dienstplan</span><b>${db.plans[k] ? fmtPlan(db.plans[k]) : '<span class="muted">keine – eintragen ›</span>'}</b></div>` : ''}
     ${ws.soll ? `<div class="card click" onclick="go('woche',{week:'${ws.from}'})" style="padding:12px 16px">
       <div style="display:flex;justify-content:space-between;align-items:baseline"><b>KW ${isoWeek(parseKey(ws.from))}: ${dur(ws.ist)} von ${dur(ws.soll)}</b>
         <span class="${ws.diff >= 0 ? 'pos' : 'muted'}">${ws.diff >= 0 ? '✓ Wochensoll erreicht' + (ws.diff >= M ? ' · ' + dur(ws.diff, true) : '') : 'noch ' + dur(-ws.diff)}</span></div>
@@ -415,7 +435,7 @@ function openShareDay() {
 function dayRowHTML(k, now) {
   const n = netOf(k, now), s = sollOf(k), sp = specialOf(k), hol = holidayOf(k), l = entriesOf(k);
   const pct = s ? Math.min(100, n / s * 100) : (n ? 100 : 0);
-  const info = [sp ? `${SPECIAL[sp.type].icon} ${SPECIAL[sp.type].name}` : '', hol ? `🎉 ${hol}` : '',
+  const info = [db.plans[k] ? `📋 ${fmtPlan(db.plans[k])}` : '', sp ? `${SPECIAL[sp.type].icon} ${SPECIAL[sp.type].name}` : '', hol ? `🎉 ${hol}` : '',
     l.length ? l.map(e => `${hm(e.start)}–${e.end ? hm(e.end) : '…'}`).join(', ') : ''].filter(Boolean).join(' · ');
   return `<div class="row click" onclick="go('tag',{date:'${k}'})" style="display:block">
     <div style="display:flex;justify-content:space-between"><b>${shortDate(k)}</b>
@@ -437,7 +457,8 @@ RENDER.woche = () => {
       <div style="display:flex;justify-content:space-between"><b>Wochensoll ${dur(ws.soll)}</b><span class="${ws.diff >= 0 ? 'pos' : 'muted'}">${ws.diff >= 0 ? '✓ erreicht' + (ws.diff >= M ? ' · ' + dur(ws.diff, true) : '') : 'noch ' + dur(-ws.diff)}</span></div>
       <div class="bar"><i class="${ws.diff >= 0 ? 'over' : ''}" style="width:${Math.min(100, ws.ist / ws.soll * 100)}%"></i></div></div>` : ''; })()}
     ${earnCard(from, to, 0, now)}
-    <div class="card">${[...days(from, to)].map(k => dayRowHTML(k, now)).join('')}</div>`;
+    <div class="card">${[...days(from, to)].map(k => dayRowHTML(k, now)).join('')}</div>
+    <div class="btns"><button class="full" onclick="openPlan(ui.week)">📋 Dienstplan dieser Woche${db.settings.planClamp ? '' : ' (nur Anzeige – Rechnen damit unter Einstellungen)'}</button></div>`;
 };
 function isoWeek(d) { const t = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate())); const n = t.getUTCDay() || 7; t.setUTCDate(t.getUTCDate() + 4 - n); const y = new Date(Date.UTC(t.getUTCFullYear(), 0, 1)); return Math.ceil(((t - y) / DAY + 1) / 7); }
 const statsCard = st => `<div class="card stats">
@@ -1060,6 +1081,9 @@ RENDER.settings = () => {
       <div class="seg" style="margin:0"><button type="button" class="${s.balanceMode !== 'week' ? 'on' : ''}" onclick="db.settings.balanceMode='total';save()">fortlaufend</button><button type="button" class="${s.balanceMode === 'week' ? 'on' : ''}" onclick="db.settings.balanceMode='week';save()">jede Woche neu</button></div>
       <p class="muted" style="margin:4px 0 0">${s.balanceMode === 'week' ? 'Das Konto startet jeden Montag bei −Wochensoll und erreicht 0, sobald du dein Wochensoll geschafft hast.' : 'Über- und Minusstunden sammeln sich über alle Wochen und Monate.'}</p>
       <label class="check" style="margin-top:16px"><input type="checkbox" id="setAutoBreak" ${s.autoBreak ? 'checked' : ''}> Gesetzliche Mindestpause automatisch abziehen (30 Min. ab 6 Std., 45 Min. ab 9 Std.)</label>
+      <label class="check" style="margin-top:12px"><input type="checkbox" id="setPlanClamp" ${s.planClamp ? 'checked' : ''}> Mit Dienstplan rechnen wie die Zeiterfassung: vor Schichtbeginn gestempelt zählt erst ab Beginn, nach Schichtende nur bis Ende, volle Minuten</label>
+      ${s.planClamp ? `<p class="muted" style="margin:4px 0 0">Schichten trägst du unter Woche → „Dienstplan“ ein. Tage ohne Plan werden wie gestempelt gerechnet.</p>` : ''}
+      <label class="check" style="margin-top:12px"><input type="checkbox" id="setDecimal" ${s.decimalHours ? 'checked' : ''}> Stunden als Dezimalzahl anzeigen (7,50 statt 7:30 – wie auf der Stundenabrechnung)</label>
       ${s.balanceMode !== 'week' ? `<label>Startsaldo (Überstunden von vor der App, z.B. 2.5 oder -1)</label><input type="number" id="setStartBalance" step="0.25" value="${s.startBalance || 0}">` : ''}</div>
     <div class="card"><h3>Urlaub & Feiertage</h3>
       <div class="row click" onclick="go('urlaub')"><span>🏖️ Urlaub ${new Date().getFullYear()}</span><span class="muted">noch ${fmtDays(vacationSummary(new Date().getFullYear()).left)} von ${fmtDays(vacationSummary(new Date().getFullYear()).total)} Tagen ›</span></div>
@@ -1113,6 +1137,7 @@ $('v-settings').addEventListener('change', async ev => {
   if ($('setWeekHours')) c.weekHours = num('setWeekHours', c.weekHours);
   if ($('setStartBalance')) s.startBalance = num('setStartBalance', s.startBalance);
   s.autoBreak = $('setAutoBreak').checked;
+  s.planClamp = $('setPlanClamp').checked; s.decimalHours = $('setDecimal').checked;
   s.vacation = num('setVacation', s.vacation);
   s.savePhotos = $('setSavePhotos').checked;
   s.checkLaw = $('setCheckLaw').checked;
@@ -1138,7 +1163,7 @@ $('v-settings').addEventListener('change', async ev => {
   if (wantNotif && !(await ensureNotifPermission())) toast('Benachrichtigungen sind nicht erlaubt – bitte in den Android-Einstellungen der App freigeben');
   else toast('Gespeichert');
   // Felder, die andere Felder ein-/ausblenden, neu zeichnen
-  const rerender = ['remDaily', 'remOut', 'remPause', 'setWeekHours', 'setTarget'].includes(ev.target.id) || ev.target.dataset.day != null || hadWage !== !!s.pay.wage || hadBak !== s.backup.mode;
+  const rerender = ['remDaily', 'remOut', 'remPause', 'setWeekHours', 'setTarget', 'setPlanClamp', 'setDecimal'].includes(ev.target.id) || ev.target.dataset.day != null || hadWage !== !!s.pay.wage || hadBak !== s.backup.mode;
   save(rerender);
 });
 
@@ -1187,6 +1212,28 @@ $('schDelete').onclick = () => {
   if (!confirm('Diese Änderung löschen? Ab dem Datum gilt dann wieder das vorherige Modell.')) return;
   db.schedules = db.schedules.filter(x => x.id !== schedEditing); $('schedDlg').close(); save(); toast('Gelöscht');
 };
+
+// ================= Dienstplan =================
+let planWeek = null;
+function planRowsHTML(from, src) {
+  return [...days(from, addDays(from, 6))].map((k, i) => { const p = db.plans[src ? addDays(src, i) : k];
+    return `<div class="breakrow" data-k="${k}"><span style="width:76px">${shortDate(k)}</span><input type="time" value="${p?.from || ''}"><span>–</span><input type="time" value="${p?.to || ''}"></div>`; }).join('');
+}
+function openPlan(monday) {
+  planWeek = monday;
+  $('planTitle').textContent = `Dienstplan KW ${isoWeek(parseKey(monday))}`;
+  $('planRows').innerHTML = planRowsHTML(monday);
+  $('planDlg').showModal();
+}
+$('planCopy').onclick = () => { $('planRows').innerHTML = planRowsHTML(planWeek, addDays(planWeek, -7)); };
+$('planForm').addEventListener('submit', ev => {
+  ev.preventDefault();
+  for (const r of $('planRows').querySelectorAll('[data-k]')) {
+    const [a, b] = r.querySelectorAll('input'), k = r.dataset.k;
+    if (a.value && b.value) db.plans[k] = { from: a.value, to: b.value }; else delete db.plans[k];
+  }
+  $('planDlg').close(); save(); toast('Dienstplan gespeichert');
+});
 
 // ================= Eintrag bearbeiten =================
 let editingId = null, editTags = [];

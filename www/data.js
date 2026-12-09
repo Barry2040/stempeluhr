@@ -4,6 +4,7 @@
 const SAFE_ID = /^[A-Za-z0-9_-]{1,40}$/;
 const SAFE_DATE = /^\d{4}-\d\d-\d\d$/;
 const SAFE_COLOR = /^#[0-9a-fA-F]{6}$/;
+const SAFE_TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 const SAFE_WORD = /^[\w:.,-]{0,20}$/; // kurze Einstellungs-Texte wie '18:00', 'week', 'BY'
 const SPECIAL_TYPES = ['urlaub', 'krank', 'feiertag', 'schule', 'frei', 'abbau'];
 
@@ -67,8 +68,12 @@ function normalizeDb(d, defSettings) {
     if (num(v.days) !== null) vacationYears[y].days = num(v.days);
     if (num(v.carry) !== null) vacationYears[y].carry = num(v.carry);
   }
+  // Dienstplan: { 'YYYY-MM-DD': { from: 'HH:MM', to: 'HH:MM' } }
+  const plans = {};
+  if (isObj(d.plans)) for (const [k, p] of Object.entries(d.plans))
+    if (SAFE_DATE.test(k) && isObj(p) && SAFE_TIME.test(p.from) && SAFE_TIME.test(p.to)) plans[k] = { from: p.from, to: p.to };
   const schedules = arr(d.schedules).map(c => scheduleFrom(c, defSettings)).filter(Boolean).sort((a, b) => a.from < b.from ? -1 : 1);
-  return { entries, specials, tags, trash, vacationYears, schedules, settings: settingsFrom(defSettings, d.settings) };
+  return { entries, specials, tags, trash, vacationYears, schedules, plans, settings: settingsFrom(defSettings, d.settings) };
 }
 
 if (typeof module !== 'undefined') module.exports = { normalizeDb };

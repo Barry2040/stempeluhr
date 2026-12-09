@@ -245,6 +245,18 @@ svg.chart { width: 100%; height: auto; display: block; }
   </div>
 </form></dialog>
 
+<!-- Dienstplan einer Woche -->
+<dialog id="planDlg"><form id="planForm">
+  <h2 id="planTitle">Dienstplan</h2>
+  <p class="muted">Schichtbeginn und -ende je Tag. Leer = frei.</p>
+  <div id="planRows"></div>
+  <button type="button" class="ghost" id="planCopy">Wie Vorwoche übernehmen</button>
+  <div class="actions">
+    <button type="button" data-close>Abbrechen</button>
+    <button type="submit" class="primary">Speichern</button>
+  </div>
+</form></dialog>
+
 <dialog id="tagDlg"><form id="tagForm">
   <h2 id="tagTitle">Tag</h2>
   <label>Name</label><input type="text" id="tName" required maxlength="30">
