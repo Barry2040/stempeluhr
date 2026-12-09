@@ -26,6 +26,13 @@ function save(rerender = true) {
   if (rerender) render(); scheduleReminders();
 }
 // Backup-Daten prüfen und übernehmen; erst nach erfolgreicher Prüfung wird gespeichert
+// Vor dem Ersetzen die aktuellen Daten sichern. Nichts zu sichern (z.B. frisch installiert) oder im Browser → gleich weiter.
+// Schlägt die Sicherung fehl, entscheidet der Nutzer – mit klarer Frage, damit „Abbrechen“ nicht unbemerkt alles stoppt.
+async function safetyBackup() {
+  if (!FS() || (!db.entries.length && !db.specials.length)) return true;
+  if (await autoBackup(true)) return true;
+  return confirm('Die aktuellen Daten konnten vorher nicht gesichert werden.\n\nOK = Backup trotzdem laden (aktuelle Daten werden ersetzt)\nAbbrechen = nichts laden');
+}
 function applyBackup(d) { db = normalizeDb(d, DEFAULT_SETTINGS); save(); toast('Backup geladen'); }
 
 // ================= Hilfen =================
@@ -1377,7 +1384,7 @@ $('importFile').addEventListener('change', async ev => {
     const d = JSON.parse(await f.text());
     if (!Array.isArray(d.entries)) throw new Error('Keine gültige Backup-Datei');
     if (!confirm(`Backup mit ${d.entries.length} Einträgen laden? Aktuelle Daten werden ersetzt.`)) return;
-    if (FS() && !(await autoBackup(true)) && !confirm('Sicherheits-Backup der aktuellen Daten fehlgeschlagen. Trotzdem laden?')) return;
+    if (!(await safetyBackup())) return;
     applyBackup(d);
   } catch (e) { toast('Fehler: ' + e.message); }
 });
@@ -1407,7 +1414,9 @@ let _bakRunning = false;
 async function autoBackup(manual = false) {
   const fs = FS(), b = db.settings.backup;
   if (!fs) { if (manual) toast('Geht nur in der installierten App – nutze „Backup teilen / speichern“'); return false; }
-  if (_bakRunning || (!manual && b.mode === 'off')) return false;
+  if (!manual && (_bakRunning || b.mode === 'off')) return false;
+  for (let i = 0; _bakRunning && i < 50; i++) await new Promise(r => setTimeout(r, 100)); // manuell: laufendes Backup abwarten
+  if (_bakRunning) return false;
   const json = JSON.stringify(db), hash = hashStr(json), m = bakMeta(), now = Date.now();
   if (!manual) {
     if (m.hash === hash) return; // nichts geändert
@@ -1456,7 +1465,7 @@ async function restoreAutoBackup(file) {
     const d = JSON.parse(r.data);
     if (!Array.isArray(d.entries)) throw new Error('Keine gültige Backup-Datei');
     if (!confirm(`Backup vom ${file.slice(16, 26)} mit ${d.entries.length} Einträgen laden? Aktuelle Daten werden ersetzt (vorher wird noch ein Backup gemacht).`)) return;
-    if (!(await autoBackup(true)) && !confirm('Sicherheits-Backup der aktuellen Daten fehlgeschlagen. Trotzdem laden?')) return;
+    if (!(await safetyBackup())) return;
     applyBackup(d);
   } catch (e) { toast('Fehler: ' + (e.message || e)); }
 }
