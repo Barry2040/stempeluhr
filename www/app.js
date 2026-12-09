@@ -51,7 +51,7 @@ function dur(ms, signed = false, clock = false) {
   const s = !clock && db.settings.decimalHours ? (tot / 60).toFixed(2).replace('.', ',') : `${Math.floor(tot / 60)}:${pad(tot % 60)}`;
   return signed ? (tot === 0 ? '±' : neg ? '−' : '+') + s : (neg ? '−' : '') + s;
 }
-const durHM = ms => { const t = Math.floor(Math.abs(ms) / M); if (db.settings.decimalHours) return `${ms < 0 ? '−' : ''}${(t / 60).toFixed(2).replace('.', ',')} Std.`; return `${ms < 0 ? '−' : ''}${pad(Math.floor(t / 60))}h ${pad(t % 60)}m`; };
+const durHM = ms => dur(ms); // ein Zeitformat überall (7:30 bzw. 7,50)
 const fromKeyTime = (key, t) => { const d = parseKey(key); const [h, mi] = t.split(':').map(Number); d.setHours(h, mi, 0, 0); return d.getTime(); };
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const WD = ['So','Mo','Di','Mi','Do','Fr','Sa'];
@@ -72,6 +72,33 @@ const longDate = k => parseKey(k).toLocaleDateString('de-DE', { weekday: 'short'
 const shortDate = k => { const d = parseKey(k); return `${WD[d.getDay()]}, ${d.getDate()}.${d.getMonth()+1}.`; };
 const mondayOf = k => { const d = parseKey(k); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return dateKey(d); };
 function* days(fromK, toK) { for (let k = fromK; k <= toK; k = addDays(k, 1)) yield k; }
+// Strich-Icons für Text und Listen (statt Emojis) – eine Größe, eine Linienstärke, Farbe vom Text
+const IP = {
+  sun: '<circle cx="12" cy="12" r="3.5"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4"/>',
+  thermo: '<path d="M10 14V5a2 2 0 1 1 4 0v9a4 4 0 1 1-4 0z"/><path d="M12 11v5"/>',
+  flag: '<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>',
+  cap: '<path d="m2 9 10-5 10 5-10 5z"/><path d="M6 11v5c3 2 9 2 12 0v-5"/>',
+  leaf: '<path d="M5 19c0-9 5-14 14-14 0 9-5 14-14 14z"/><path d="M5 19 13 11"/>',
+  hourglass: '<path d="M7 3h10M7 21h10M8 3c0 5 8 5 8 9s-8 4-8 9M16 3c0 5-8 5-8 9s8 4 8 9"/>',
+  plan: '<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 3h6v3H9zM9 11h6M9 15h4"/>',
+  euro: '<path d="M17 6.5A6.5 6.5 0 1 0 17 17.5M5 10.5h8M5 13.5h8"/>',
+  cam: '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
+  calc: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 7h8M8 12h.01M12 12h.01M16 12h.01M8 16h.01M12 16h.01M16 16h.01"/>',
+  bulb: '<path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"/>',
+  alert: '<path d="M12 4 2.5 20h19z"/><path d="M12 10v4M12 17h.01"/>',
+  clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+  coffee: '<path d="M5 9h11v5a5 5 0 0 1-5 5h-1a5 5 0 0 1-5-5zM16 10h1.5a2.5 2.5 0 0 1 0 5H16M8 3v3M12 3v3"/>',
+  ban: '<circle cx="12" cy="12" r="8.5"/><path d="m6 6 12 12"/>',
+  bed: '<path d="M3 18V7M3 14h18v4M21 14v-2a3 3 0 0 0-3-3h-7v5"/><circle cx="7" cy="11" r="1.5"/>',
+  trend: '<path d="m3 17 6-6 4 4 8-8M15 7h6v6"/>',
+  help: '<circle cx="12" cy="12" r="8.5"/><path d="M9.6 9.5a2.5 2.5 0 1 1 3.4 2.3c-.6.3-1 .8-1 1.5v.4M12 16.5h.01"/>',
+  check: '<path d="m5 12 5 5 9-10"/>',
+  doc: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>',
+  table: '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 10h16M4 15h16M10 4v16"/>',
+  bell: '<path d="M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15zM10 20a2 2 0 0 0 4 0"/>',
+  save: '<path d="M5 4h11l3 3v12a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1z"/><path d="M8 4v5h7V4M8 20v-6h8v6"/>',
+};
+const ic = n => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${IP[n]}</svg>`;
 const ICON = {
   in: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>',
   out: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>',
@@ -82,12 +109,12 @@ const ICON = {
 
 // ================= Besondere Tage =================
 const SPECIAL = {
-  urlaub:   { name: 'Urlaub', icon: '🏖️', credit: true },
-  krank:    { name: 'Krank', icon: '🤒', credit: true },
-  feiertag: { name: 'Feiertag', icon: '🎉', credit: true },
-  schule:   { name: 'Schule / Weiterbildung', icon: '🎓', credit: true },
-  frei:     { name: 'Sonderurlaub / Frei', icon: '🌴', credit: true },
-  abbau:    { name: 'Überstundenabbau', icon: '⏳', credit: false },
+  urlaub:   { name: 'Urlaub', icon: ic('sun'), credit: true },
+  krank:    { name: 'Krank', icon: ic('thermo'), credit: true },
+  feiertag: { name: 'Feiertag', icon: ic('flag'), credit: true },
+  schule:   { name: 'Schule / Weiterbildung', icon: ic('cap'), credit: true },
+  frei:     { name: 'Sonderurlaub / Frei', icon: ic('leaf'), credit: true },
+  abbau:    { name: 'Überstundenabbau', icon: ic('hourglass'), credit: false },
 };
 
 // ================= Berechnung =================
@@ -233,7 +260,7 @@ function rangeEarn(fromK, toK, now = Date.now()) {
 function earnCard(fromK, toK, limit = 0, now = Date.now()) {
   if (!db.settings.pay.wage) return '';
   const r = rangeEarn(fromK, toK, now), part = toK > todayKey() && fromK <= todayKey();
-  return `<div class="card"><div style="display:flex;justify-content:space-between;align-items:baseline"><h3 style="margin:0">💶 Verdienst</h3><b style="font-size:20px">${eur(r.total)}</b></div>
+  return `<div class="card"><div style="display:flex;justify-content:space-between;align-items:baseline"><h3 style="margin:0">Verdienst</h3><b style="font-size:20px">${eur(r.total)}</b></div>
     <p class="muted" style="margin:2px 0 8px">brutto, geschätzt${part ? ' · bis heute' : ''} · ${eur(db.settings.pay.wage)}/Std.</p>
     <div class="row"><span>Arbeitszeit</span><b>${eur(r.work)}</b></div>
     ${r.absence ? `<div class="row"><span>Urlaub, Krank, Feiertage</span><b>${eur(r.absence)}</b></div>` : ''}
@@ -325,15 +352,15 @@ RENDER.menu = () => {
   topbar();
   const n = issues().length;
   $('v-menu').innerHTML = `
-    <div class="sec">ANSICHTEN</div>
+    <div class="sec">Ansichten</div>
     <div class="tiles">${tile('tag', 'Tag', "go('tag',{date:todayKey()})")}${tile('woche', 'Woche')}${tile('monat', 'Monat')}${tile('jahr', 'Jahr')}</div>
-    <div class="sec">WERKZEUGE</div>
+    <div class="sec">Werkzeuge</div>
     <div class="tiles">${tile('urlaub', 'Urlaub')}${tile('feiertage', 'Feiertage')}${tile('besondere', 'Besondere')}${tile('suchen', 'Suchen')}
       ${tile('tags', 'Tags')}${tile('diagramm', 'Diagramm')}${tile('inkonsistent', 'Prüfen', null, n ? (n > 99 ? '99+' : n) : '')}${tile('fotos', 'Fotos')}
-      ${tile('lohn', 'Verdienst', db.settings.pay.wage ? "go('monat')" : "go('settings');setTimeout(()=>$('payCard')?.scrollIntoView({behavior:'smooth'}),80)")}${tile('netto', 'Brutto / Netto')}${tile('auszug', 'Auszug')}${tile('papierkorb', 'Papierkorb', null, db.trash.length || '')}</div>
-    <div class="sec">MEHR</div>
-    <div class="tiles">${tile('scan', 'Zettel fotografieren', 'scanPick(true)')}${tile('fotos', 'Zettel aus Galerie', 'scanPick(false)')}${tile('auszug', 'Monatsabrechnung (PDF) laden', "$('azbFile').click()")}
-      ${tile('glocke', 'Erinnerungen', "go('settings');setTimeout(()=>$('remCard')?.scrollIntoView({behavior:'smooth'}),80)")}${tile('settings', 'Einstellungen')}
+      ${tile('lohn', 'Verdienst', db.settings.pay.wage ? "go('monat')" : "go('settings');setTimeout(()=>$('payCard')?.scrollIntoView({behavior:'smooth'}),80)")}${tile('netto', 'Netto')}${tile('auszug', 'Auszug')}${tile('papierkorb', 'Papierkorb', null, db.trash.length || '')}</div>
+    <div class="sec">Zeiten erfassen und mehr</div>
+    <div class="tiles">${tile('scan', 'Zettel scannen', 'scanPick(true)')}${tile('fotos', 'Aus Galerie', 'scanPick(false)')}${tile('auszug', 'Abrechnung', "$('azbFile').click()")}
+      ${tile('glocke', 'Erinnerung', "go('settings');setTimeout(()=>$('remCard')?.scrollIntoView({behavior:'smooth'}),80)")}${tile('settings', 'Einstellungen')}
       ${tile('hilfe', 'Hilfe', "openLink('https://github.com/Barry2040/stempeluhr#readme')")}</div>`;
 };
 function openLink(url) { location.href = url; }
@@ -345,14 +372,10 @@ function timelineHTML(e, now) {
   for (const b of e.breaks) { pts.push({ t: b.start, k: 'out', pause: true }); if (b.end) pts.push({ t: b.end, k: 'in' }); }
   if (e.end) pts.push({ t: e.end, k: 'out' });
   for (let i = 0; i < pts.length; i++) {
-    const p = pts[i], nx = pts[i + 1];
-    parts.push(`<div class="tl-ev ${p.k}"><span class="tl-dot">${ICON[p.k]}</span><b>${hm(p.t)}</b>${p.k === 'out' && p.pause ? '<span class="muted">Pause</span>' : ''}</div>`);
-    if (nx) parts.push(p.k === 'in'
-      ? `<div class="tl-seg">Arbeit · <b class="t">${durHM(nx.t - p.t)}</b></div>`
-      : `<div class="tl-seg pause">Pause · <span class="t">${durHM(nx.t - p.t)}</span></div>`);
-    else if (!e.end) parts.push(p.k === 'in'
-      ? `<div class="tl-seg run">Arbeit läuft · <b class="t">${durHM(now - p.t)}</b></div>`
-      : `<div class="tl-seg pause run">Pause läuft · <span class="t">${durHM(now - p.t)}</span></div>`);
+    const p = pts[i], nx = pts[i + 1], run = !nx && !e.end, last = !nx && e.end;
+    const label = run ? (p.k === 'in' ? 'Arbeit läuft' : 'Pause läuft') : p.k === 'in' ? (i ? 'Zurück' : 'Kommt') : p.pause ? 'Pause' : 'Geht';
+    const d = nx ? nx.t - p.t : run ? now - p.t : null;
+    parts.push(`<div class="pr ${last ? 'end' : p.k === 'in' ? 'w' : 'p'}${run ? ' run' : ''}"><span class="t">${hm(p.t)}</span><i class="rail"></i><span class="lbl">${label}</span><span class="d t">${d == null ? '' : dur(d)}</span></div>`);
   }
   const tags = e.tags.map(tagChip).join('');
   const [es, ee] = effBounds(e, now), clamped = e.end != null && (hm(es) !== hm(e.start) || hm(ee) !== hm(e.end));
@@ -372,15 +395,15 @@ RENDER.tag = () => {
     const mode = e ? (b ? 'pause' : 'work') : 'off';
     const since = e && dateKey(e.start) !== k ? ` (${shortDate(dateKey(e.start))})` : '';
     clock = `<div class="card clock">
-      <div class="state"><span class="dot ${mode === 'off' ? '' : mode}"></span>${mode === 'off' ? 'Nicht eingestempelt' : mode === 'work' ? 'Bei der Arbeit seit ' + hm(e.start) + since : 'Pause seit ' + hm(b.start)}</div>
+      <div class="state"><span class="dot ${mode === 'off' ? '' : mode}"></span>${mode === 'off' ? 'Nicht eingestempelt' : mode === 'work' ? 'Bei der Arbeit seit <span class="t">' + hm(e.start) + '</span>' + since : 'Pause seit <span class="t">' + hm(b.start) + '</span>'}</div>
       <div class="big">${mode === 'pause' ? dur(now - b.start, false, true) : dur(e && since ? calc(e, now).net : net, false, true)}</div>
-      <div class="btns">${mode === 'off' ? `<button class="primary full" style="font-size:18px;padding:16px" onclick="clockIn()">Einstempeln</button>`
-        : mode === 'work' ? `<button class="warn" onclick="breakStart()">Pause</button><button class="danger" onclick="clockOut()">Ausstempeln</button>`
-        : `<button class="primary" onclick="breakEnd()">Pause beenden</button><button class="danger" onclick="clockOut()">Ausstempeln</button>`}</div>
+      <div class="btns clockbtns">${mode === 'off' ? `<button class="primary full big-btn" onclick="clockIn()">${ICON.in} Einstempeln</button>`
+        : mode === 'work' ? `<button onclick="breakStart()">${ic('coffee')} Pause</button><button class="primary" onclick="clockOut()">${ICON.out} Ausstempeln</button>`
+        : `<button class="primary" onclick="breakEnd()">${ic('coffee')} Pause beenden</button><button onclick="clockOut()">${ICON.out} Ausstempeln</button>`}</div>
     </div>`;
   }
   const specCard = (sp || hol) ? `<div class="card daynote ${sp ? 'click' : ''}" ${sp ? `onclick="openSpecial('${sp.id}')"` : ''}>
-      <span class="ico">${sp ? SPECIAL[sp.type].icon : '🎉'}</span>
+      <span class="ico">${sp ? SPECIAL[sp.type].icon : ic('flag')}</span>
       <div><b>${sp ? SPECIAL[sp.type].name + (sp.half ? ' (halber Tag)' : '') : hol}</b>
       <div class="muted">${sp ? (sp.note ? esc(sp.note) + ' · ' : '') + (SPECIAL[sp.type].credit ? 'zählt als Soll erfüllt' : 'Soll bleibt, wird vom Konto abgezogen') : 'Gesetzlicher Feiertag – kein Soll'}</div></div></div>` : '';
   const empty = !list.length ? `<div class="empty">${isToday ? 'Heute noch nichts gestempelt' : 'Keine Einträge an diesem Tag'}</div>` : '';
@@ -389,23 +412,23 @@ RENDER.tag = () => {
       <h2 onclick="pickDate()">${longDate(k)}</h2>
       <button onclick="ui.date=addDays(ui.date,1);render()" aria-label="Nächster Tag">›</button></div>
     <div class="card stats">
-      <div><span>Gearbeitet</span><b>${durHM(net)}</b></div>
-      ${isToday && net < soll ? `<div><span>Tagessoll</span><b class="muted">noch ${durHM(soll - net)}</b></div>`
-        : `<div><span>Tagessaldo</span><b class="${cls(net - soll)}">${net - soll >= 0 ? '+' : ''}${durHM(net - soll)}</b></div>`}
-      <div><span>${weekMode ? 'Wochenkonto' : 'Stundenkonto'}</span><b class="${cls(bal)}">${bal >= 0 ? '+' : ''}${durHM(bal)}</b></div>
+      <div><span>Gearbeitet</span><b>${dur(net)}</b></div>
+      ${isToday && net < soll ? `<div><span>Tagessoll</span><b class="mut">noch ${dur(soll - net)}</b></div>`
+        : `<div><span>Tagessaldo</span><b class="${cls(net - soll)}">${dur(net - soll, true)}</b></div>`}
+      <div><span>${weekMode ? 'Wochenkonto' : 'Stundenkonto'}</span><b class="${cls(bal)}">${dur(bal, true)}</b></div>
     </div>
     ${clock}${specCard}
-    ${db.settings.planClamp ? `<div class="card click" onclick="openPlan(mondayOf(ui.date))" style="padding:12px 16px;display:flex;justify-content:space-between"><span>📋 Schicht laut Dienstplan</span><b>${db.plans[k] ? fmtPlan(db.plans[k]) : '<span class="muted">keine – eintragen ›</span>'}</b></div>` : ''}
+    ${db.settings.planClamp ? `<div class="card click" onclick="openPlan(mondayOf(ui.date))" style="padding:12px 16px;display:flex;justify-content:space-between"><span class="il">${ic('plan')}Schicht laut Dienstplan</span><b class="t">${db.plans[k] ? fmtPlan(db.plans[k]) : '<span class="muted">keine – eintragen ›</span>'}</b></div>` : ''}
     ${ws.soll ? `<div class="card click" onclick="go('woche',{week:'${ws.from}'})" style="padding:12px 16px">
-      <div style="display:flex;justify-content:space-between;align-items:baseline"><b>KW ${isoWeek(parseKey(ws.from))}: ${dur(ws.ist)} von ${dur(ws.soll)}</b>
-        <span class="${ws.diff >= 0 ? 'pos' : 'muted'}">${ws.diff >= 0 ? '✓ Wochensoll erreicht' + (ws.diff >= M ? ' · ' + dur(ws.diff, true) : '') : 'noch ' + dur(-ws.diff)}</span></div>
+      <div style="display:flex;justify-content:space-between;align-items:baseline"><span>KW ${isoWeek(parseKey(ws.from))} <span class="t">${dur(ws.ist)}</span> von <span class="t">${dur(ws.soll)}</span></span>
+        <span class="${ws.diff >= 0 ? 'pos' : 'muted'}">${ws.diff >= 0 ? 'Wochensoll erreicht' + (ws.diff >= M ? ' · ' + dur(ws.diff, true) : '') : 'noch <span class="t">' + dur(-ws.diff) + '</span>'}</span></div>
       <div class="bar"><i class="${ws.diff >= 0 ? 'over' : ''}" style="width:${Math.min(100, ws.ist / ws.soll * 100)}%"></i></div></div>` : ''}
-    <div class="card">${list.map((x, i) => (i ? `<div class="tl-seg gap">Unterbrechung · ${durHM(x.start - (list[i-1].end ?? now))}</div>` : '') + timelineHTML(x, now)).join('') || empty}</div>
+    <div class="card punch">${list.map((x, i) => (i ? `<div class="pr gap"><span></span><i class="rail"></i><span class="lbl">Unterbrechung</span><span class="d t">${dur(x.start - (list[i-1].end ?? now))}</span></div>` : '') + timelineHTML(x, now)).join('') || empty}</div>
     <div class="card" id="dayPhotos" ${dayPh.k === k && dayPh.html ? '' : 'hidden'}><h3>Fotos</h3><div class="thumbs" id="dayThumbs">${dayPh.k === k ? dayPh.html : ''}</div></div>
-    <div class="btns" style="grid-template-columns:1fr 1fr 1fr">
+    <div class="btns" style="grid-template-columns:1fr 1.4fr 1fr">
       <button class="small" onclick="openEdit(null, ui.date)">+ Eintrag</button>
       <button class="small" onclick="openSpecial(null, ui.date)">+ Besonderer Tag</button>
-      <button class="small" onclick="scanPick(true)">📷 Zettel</button>
+      <button class="small" onclick="scanPick(true)">${ic('cam')} Zettel</button>
     </div>
     <p class="muted" style="text-align:center">Soll an diesem Tag: ${dur(soll)} · Wischen zum Blättern</p>`;
   loadDayPhotos(k);
@@ -432,7 +455,7 @@ function pickDate() {
 function openShareDay() {
   const k = ui.date, list = entriesOf(k), sp = specialOf(k);
   const lines = [`${longDate(k)}`];
-  if (sp) lines.push(`${SPECIAL[sp.type].icon} ${SPECIAL[sp.type].name}${sp.half ? ' (halber Tag)' : ''}`);
+  if (sp) lines.push(`${SPECIAL[sp.type].name}${sp.half ? ' (halber Tag)' : ''}`);
   for (const e of list) { const c = calc(e); lines.push(`${hm(e.start)}–${e.end ? hm(e.end) : 'läuft'}  Pause ${dur(c.brk)}  Arbeit ${dur(c.net)}${e.note ? '  ' + e.note : ''}`); }
   lines.push(`Gesamt: ${dur(netOf(k))} (Soll ${dur(sollOf(k))})`);
   shareText(lines.join('\n'));
@@ -442,7 +465,7 @@ function openShareDay() {
 function dayRowHTML(k, now) {
   const n = netOf(k, now), s = sollOf(k), sp = specialOf(k), hol = holidayOf(k), l = entriesOf(k);
   const pct = s ? Math.min(100, n / s * 100) : (n ? 100 : 0);
-  const info = [db.plans[k] ? `📋 ${fmtPlan(db.plans[k])}` : '', sp ? `${SPECIAL[sp.type].icon} ${SPECIAL[sp.type].name}` : '', hol ? `🎉 ${hol}` : '',
+  const info = [db.plans[k] ? `${ic('plan')} ${fmtPlan(db.plans[k])}` : '', sp ? `${SPECIAL[sp.type].icon} ${SPECIAL[sp.type].name}` : '', hol ? `${ic('flag')} ${hol}` : '',
     l.length ? l.map(e => `${hm(e.start)}–${e.end ? hm(e.end) : '…'}`).join(', ') : ''].filter(Boolean).join(' · ');
   return `<div class="row click" onclick="go('tag',{date:'${k}'})" style="display:block">
     <div style="display:flex;justify-content:space-between"><b>${shortDate(k)}</b>
@@ -461,11 +484,11 @@ RENDER.woche = () => {
       <button onclick="ui.week=addDays(ui.week,7);render()">›</button></div>
     ${statsCard(st)}
     ${(() => { const ws = weekStats(from, now); return ws.soll ? `<div class="card" style="padding:12px 16px">
-      <div style="display:flex;justify-content:space-between"><b>Wochensoll ${dur(ws.soll)}</b><span class="${ws.diff >= 0 ? 'pos' : 'muted'}">${ws.diff >= 0 ? '✓ erreicht' + (ws.diff >= M ? ' · ' + dur(ws.diff, true) : '') : 'noch ' + dur(-ws.diff)}</span></div>
+      <div style="display:flex;justify-content:space-between"><b>Wochensoll ${dur(ws.soll)}</b><span class="${ws.diff >= 0 ? 'pos' : 'muted'}">${ws.diff >= 0 ? '✓ erreicht' + (ws.diff >= M ? ' · ' + dur(ws.diff, true) : '') : 'noch <span class="t">' + dur(-ws.diff) + '</span>'}</span></div>
       <div class="bar"><i class="${ws.diff >= 0 ? 'over' : ''}" style="width:${Math.min(100, ws.ist / ws.soll * 100)}%"></i></div></div>` : ''; })()}
     ${earnCard(from, to, 0, now)}
     <div class="card">${[...days(from, to)].map(k => dayRowHTML(k, now)).join('')}</div>
-    <div class="btns"><button class="full" onclick="openPlan(ui.week)">📋 Dienstplan dieser Woche${db.settings.planClamp ? '' : ' (nur Anzeige – Rechnen damit unter Einstellungen)'}</button></div>`;
+    <div class="btns"><button class="full" onclick="openPlan(ui.week)">${ic('plan')} Dienstplan dieser Woche${db.settings.planClamp ? '' : ' (nur Anzeige – Rechnen damit unter Einstellungen)'}</button></div>`;
 };
 function isoWeek(d) { const t = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate())); const n = t.getUTCDay() || 7; t.setUTCDate(t.getUTCDate() + 4 - n); const y = new Date(Date.UTC(t.getUTCFullYear(), 0, 1)); return Math.ceil(((t - y) / DAY + 1) / 7); }
 const statsCard = st => `<div class="card stats">
@@ -484,7 +507,7 @@ RENDER.monat = () => {
     const n = netOf(k, now), s = sollOf(k), sp = specialOf(k), hol = holidayOf(k);
     const c = sp || hol ? 'spec' : n && s && n >= s - M ? 'full' : n ? 'part' : (!s ? 'off' : '');
     cells += `<div class="d ${c} ${k === today ? 'today' : ''}" onclick="go('tag',{date:'${k}'})">
-      <span class="n">${+k.slice(8)}</span><span>${sp ? SPECIAL[sp.type].icon : hol ? '🎉' : ''}</span><span class="h">${n ? dur(n) : ''}</span></div>`;
+      <span class="n">${+k.slice(8)}</span><span>${sp || hol ? '<i class="cdot' + (hol && !sp ? ' ring' : '') + '"></i>' : ''}</span><span class="h">${n ? dur(n) : ''}</span></div>`;
   }
   $('v-monat').innerHTML = `
     <div class="datebar"><button onclick="shiftMonth(-1)">‹</button>
@@ -492,12 +515,12 @@ RENDER.monat = () => {
       <button onclick="shiftMonth(1)">›</button></div>
     ${statsCard(st)}
     <div class="card"><div class="cal">${cells}</div>
-      <p class="muted" style="margin:10px 0 0">🟩 Soll erreicht · 🟧 teilweise · 🟦 besonderer Tag / Feiertag</p></div>
+      <div class="legend"><span><i class="sw full"></i>Soll erreicht</span><span><i class="sw"></i>Teilweise</span><span><i class="cdot"></i>Besonderer Tag</span><span><i class="cdot ring"></i>Feiertag</span></div></div>
     <div class="card"><div class="row"><span>Arbeitstage mit Einträgen</span><b>${st.workdays}</b></div>
       <div class="row"><span>Pausen gesamt</span><b>${dur(st.brk)}</b></div>
       <div class="row"><span>Ø pro Arbeitstag</span><b>${st.workdays ? dur(st.ist / st.workdays) : '–'}</b></div></div>
     ${earnCard(from, to, db.settings.pay.limit, now)}
-    ${db.settings.pay.wage || db.settings.net.mode === 'fixed' ? (() => { const g = monthGross(ui.month); return `<div class="card row click" onclick="go('netto',{netMonth:'${ui.month}'})" style="padding:14px 16px"><span>🧮 Netto ca. (${g.projected > g.soFar + 0.5 ? 'hochgerechnet' : 'Monat'})</span><b>${eur(bruttoNetto(g.projected, netOpts()).netto)} ›</b></div>`; })() : ''}`;
+    ${db.settings.pay.wage || db.settings.net.mode === 'fixed' ? (() => { const g = monthGross(ui.month); return `<div class="card row click" onclick="go('netto',{netMonth:'${ui.month}'})" style="padding:14px 16px"><span class="il">${ic('calc')}Netto ca. (${g.projected > g.soFar + 0.5 ? 'hochgerechnet' : 'Monat'})</span><b>${eur(bruttoNetto(g.projected, netOpts()).netto)} ›</b></div>`; })() : ''}`;
 };
 function shiftMonth(n) { const [y, m] = ui.month.split('-').map(Number); const d = new Date(y, m - 1 + n, 1); ui.month = `${d.getFullYear()}-${pad(d.getMonth()+1)}`; render(); }
 
@@ -643,7 +666,7 @@ RENDER.urlaub = () => {
       <div class="click" onclick="go('tag',{date:'${b.from}'})"><b>${shortDate(b.from)}${b.to !== b.from ? ' – ' + shortDate(b.to) : ''}</b>${b.half ? ' (½)' : ''}
         <div class="muted">${fmtDays(b.n)} ${b.n === 1 ? 'Tag' : 'Tage'}${b.from > today ? ' · geplant' : ''}${b.items[0].note ? ' · ' + esc(b.items[0].note) : ''}</div></div>
       <button class="small" onclick="deleteVacationBlock('${b.items.map(i => i.id).join(',')}')">Löschen</button></div>`).join('') || '<div class="empty">Noch kein Urlaub eingetragen</div>'}</div>
-    ${bridges.length ? `<div class="card"><h3>💡 Brückentage</h3><p class="muted" style="margin-top:0">1 Urlaubstag = 4 Tage frei</p>
+    ${bridges.length ? `<div class="card"><h3>Brückentage</h3><p class="muted" style="margin-top:0">1 Urlaubstag = 4 Tage frei</p>
       ${bridges.map(b => `<div class="row"><div><b>${shortDate(b.k)}</b><div class="muted">neben ${b.name} (${shortDate(b.holiday)})</div></div>
         ${specialOf(b.k) ? `<span class="muted">${SPECIAL[specialOf(b.k).type].icon} eingetragen</span>` : `<button class="small" onclick="quickSpecial('${b.k}','urlaub')">Urlaub nehmen</button>`}</div>`).join('')}</div>` : ''}`;
   const upd = () => setVacation(y, { days: parseFloat($('vacDays').value) || 0, carry: parseFloat($('vacCarry').value) || 0 });
@@ -676,7 +699,7 @@ RENDER.feiertage = () => {
         <div><b>${n}</b><div class="muted">${WDL[d.getDay()]}, ${d.getDate()}. ${MONTHS[d.getMonth()]}${work ? '' : ' · arbeitsfrei'}</div></div>
         <span class="muted">${inDays === 0 ? 'heute' : inDays > 0 ? 'in ' + inDays + ' T.' : ''}</span></div>`;
     }).join('')}</div>
-    ${bridgeDays(y).length ? `<div class="card"><h3>💡 Brückentage ${y}</h3>${bridgeDays(y).map(b => `<div class="row"><span><b>${shortDate(b.k)}</b> <span class="muted">neben ${b.name}</span></span>
+    ${bridgeDays(y).length ? `<div class="card"><h3>Brückentage ${y}</h3>${bridgeDays(y).map(b => `<div class="row"><span><b>${shortDate(b.k)}</b> <span class="muted">neben ${b.name}</span></span>
       ${specialOf(b.k) ? '<span class="muted">eingetragen</span>' : b.k >= today ? `<button class="small" onclick="quickSpecial('${b.k}','urlaub')">Urlaub nehmen</button>` : ''}</div>`).join('')}</div>` : ''}`;
   $('holLand').onchange = ev => { db.settings.land = ev.target.value; save(); toast(BUNDESLAENDER[db.settings.land]); };
 };
@@ -697,16 +720,16 @@ RENDER.besondere = () => {
       <div class="btns" style="margin-top:12px"><button class="primary full" onclick="openSpecial(null, todayKey())">+ Urlaub, Krank & Co. eintragen</button></div></div>
     <div class="card"><h3>Eingetragen</h3>${list.map(s => `<div class="row click" onclick="openSpecial('${s.id}')">
       <span>${SPECIAL[s.type].icon} <b>${shortDate(s.date)}</b> ${SPECIAL[s.type].name}${s.half ? ' (½)' : ''}</span><span class="muted">${esc(s.note || '')}</span></div>`).join('') || '<div class="empty">–</div>'}</div>
-    <div class="card click" onclick="go('feiertage',{holYear:${y}})"><div class="row" style="border:0;padding:0"><div><b>🎉 Gesetzliche Feiertage ${y}: ${hol.length}</b>
+    <div class="card click" onclick="go('feiertage',{holYear:${y}})"><div class="row" style="border:0;padding:0"><div><b>Gesetzliche Feiertage ${y}: ${hol.length}</b>
       <div class="muted">${esc(BUNDESLAENDER[db.settings.land])} · antippen zum Anzeigen und Bundesland ändern</div></div><span style="font-size:22px">›</span></div></div>
-    <div class="card click" onclick="go('urlaub',{vacYear:${y}})"><div class="row" style="border:0;padding:0"><div><b>🏖️ Urlaub ${y}: noch ${fmtDays(vacationSummary(y).left)} Tage</b>
+    <div class="card click" onclick="go('urlaub',{vacYear:${y}})"><div class="row" style="border:0;padding:0"><div><b>Urlaub ${y}: noch ${fmtDays(vacationSummary(y).left)} Tage</b>
       <div class="muted">Anspruch, genommen, geplant und Brückentage</div></div><span style="font-size:22px">›</span></div></div>`;
 };
 let specEditing = null;
 function openSpecial(id, key, type) {
   const s = id ? db.specials.find(x => x.id === id) : null;
   specEditing = s;
-  $('sType').innerHTML = Object.entries(SPECIAL).map(([k, d]) => `<option value="${k}">${d.icon} ${d.name}</option>`).join('');
+  $('sType').innerHTML = Object.entries(SPECIAL).map(([k, d]) => `<option value="${k}">${d.name}</option>`).join('');
   $('sType').value = s?.type || type || 'urlaub';
   $('sFrom').value = s?.date || key || ui.date; $('sTo').value = s?.date || key || ui.date;
   $('sToWrap').hidden = !!s; $('sHalf').checked = !!s?.half; $('sNote').value = s?.note || '';
@@ -871,23 +894,23 @@ function issues() {
   const sorted = [...db.entries].sort((a, b) => a.start - b.start);
   for (let i = 0; i < sorted.length; i++) {
     const e = sorted[i], k = dateKey(e.start), end = e.end ?? now;
-    if (e.end == null && now - e.start > 14 * H) out.push({ k, t: '⏰ Eintrag läuft seit über 14 Stunden – Ausstempeln vergessen?' });
-    if (e.end != null && e.breaks.some(b => b.end == null)) out.push({ k, t: '☕ Offene Pause in einem beendeten Eintrag' });
-    if (e.breaks.some(b => b.start < e.start || (b.end ?? now) > end)) out.push({ k, t: '☕ Pause liegt außerhalb der Arbeitszeit' });
+    if (e.end == null && now - e.start > 14 * H) out.push({ k, i: 'clock', t: 'Eintrag läuft seit über 14 Stunden – Ausstempeln vergessen?' });
+    if (e.end != null && e.breaks.some(b => b.end == null)) out.push({ k, i: 'coffee', t: 'Offene Pause in einem beendeten Eintrag' });
+    if (e.breaks.some(b => b.start < e.start || (b.end ?? now) > end)) out.push({ k, i: 'coffee', t: 'Pause liegt außerhalb der Arbeitszeit' });
     const nx = sorted[i + 1];
-    if (nx && nx.start < end) out.push({ k, t: `⛔ Überschneidung mit dem Eintrag ab ${hm(nx.start)} (${shortDate(dateKey(nx.start))})` });
+    if (nx && nx.start < end) out.push({ k, i: 'ban', t: `Überschneidung mit dem Eintrag ab ${hm(nx.start)} (${shortDate(dateKey(nx.start))})` });
     if (db.settings.checkLaw && nx && e.end != null && dateKey(nx.start) !== k && nx.start - e.end < 11 * H && nx.start > e.end)
-      out.push({ k: dateKey(nx.start), t: `🛌 Nur ${dur(nx.start - e.end)} Ruhezeit seit dem Vortag (gesetzlich 11 Std.)` });
+      out.push({ k: dateKey(nx.start), i: 'bed', t: `Nur ${dur(nx.start - e.end)} Ruhezeit seit dem Vortag (gesetzlich 11 Std.)` });
   }
   for (const k of days(first, addDays(today, -1))) {
     const n = netOf(k, now), l = entriesOf(k);
-    if (db.settings.checkLaw && n > 10 * H) out.push({ k, t: `📈 ${dur(n)} gearbeitet – mehr als 10 Stunden (Arbeitszeitgesetz)` });
+    if (db.settings.checkLaw && n > 10 * H) out.push({ k, i: 'trend', t: `${dur(n)} gearbeitet – mehr als 10 Stunden (Arbeitszeitgesetz)` });
     if (db.settings.checkLaw && !db.settings.autoBreak && l.length) {
       const b = dayCalc(k, now).pauses; // eingetragene Pausen + ausgestempelte Lücken ab 15 Min.
-      if (n > 9 * H && b < 45 * M) out.push({ k, t: `☕ Nur ${dur(b)} Pause bei über 9 Std. (Pflicht: 45 Min.)` });
-      else if (n > 6 * H && b < 30 * M) out.push({ k, t: `☕ Nur ${dur(b)} Pause bei über 6 Std. (Pflicht: 30 Min.)` });
+      if (n > 9 * H && b < 45 * M) out.push({ k, i: 'coffee', t: `Nur ${dur(b)} Pause bei über 9 Std. (Pflicht: 45 Min.)` });
+      else if (n > 6 * H && b < 30 * M) out.push({ k, i: 'coffee', t: `Nur ${dur(b)} Pause bei über 6 Std. (Pflicht: 30 Min.)` });
     }
-    if (sollOf(k) > 0 && !l.length && !specialOf(k)) out.push({ k, t: '❓ Arbeitstag ohne Eintrag – Urlaub, krank oder vergessen?', missing: true });
+    if (sollOf(k) > 0 && !l.length && !specialOf(k)) out.push({ k, i: 'help', t: 'Arbeitstag ohne Eintrag – Urlaub, krank oder vergessen?', missing: true });
   }
   return out.sort((a, b) => b.k.localeCompare(a.k));
 }
@@ -895,9 +918,9 @@ RENDER.inkonsistent = () => {
   topbar();
   const list = issues();
   $('v-inkonsistent').innerHTML = `<div class="card"><p class="muted" style="margin-top:0">Die App prüft deine Einträge auf vergessene Stempel, Überschneidungen, fehlende Pausen, Ruhezeiten und Arbeitstage ohne Eintrag.</p>
-    ${list.length ? list.map(x => `<div class="row" style="display:block"><div class="click" onclick="go('tag',{date:'${x.k}'})"><b>${shortDate(x.k)} ${x.k.slice(0,4)}</b><div>${x.t}</div></div>
+    ${list.length ? list.map(x => `<div class="row" style="display:block"><div class="click" onclick="go('tag',{date:'${x.k}'})"><b>${shortDate(x.k)} ${x.k.slice(0,4)}</b><div class="il">${ic(x.i)}<span>${x.t}</span></div></div>
       ${x.missing ? `<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">${['urlaub','krank','frei'].map(t => `<button class="small" onclick="quickSpecial('${x.k}','${t}')">${SPECIAL[t].icon} ${SPECIAL[t].name}</button>`).join('')}<button class="small" onclick="openEdit(null,'${x.k}')">+ Eintrag</button></div>` : ''}</div>`).join('')
-      : '<div class="empty">✅ Alles in Ordnung</div>'}</div>`;
+      : '<div class="empty">Alles in Ordnung</div>'}</div>`;
 };
 function quickSpecial(k, type) { const old = specialOf(k); if (old) trashSpecial(old); db.specials.push({ id: uid(), date: k, type, half: false, note: '' }); save(); toast(`${SPECIAL[type].name} eingetragen`); }
 
@@ -940,7 +963,7 @@ RENDER.fotos = async () => {
   const groups = {};
   for (const p of ps) (groups[p.date.slice(0, 7)] ||= []).push(p);
   sec.innerHTML = `<div class="card"><p class="muted" style="margin-top:0">Fotos von Stundenzetteln werden beim Scannen automatisch gespeichert (abschaltbar in den Einstellungen). Eigene Fotos fügst du mit + hinzu – sie gehören zum gewählten Tag.</p>
-    <div class="btns"><button class="full" onclick="$('photoCam').click()">📷 Foto zum ${shortDate(ui.date)} hinzufügen</button></div></div>
+    <div class="btns"><button class="full" onclick="$('photoCam').click()">${ic('cam')} Foto zum ${shortDate(ui.date)} hinzufügen</button></div></div>
     ${Object.entries(groups).map(([ym, list]) => `<div class="sec">${MONTHS[+ym.slice(5) - 1].toUpperCase()} ${ym.slice(0, 4)}</div><div class="grid3" style="margin-bottom:16px">${list.map(p => `<img src="${photoUrl(p)}" onclick="openPhoto('${p.id}')" alt="Foto vom ${p.date}">`).join('')}</div>`).join('')
     || '<div class="empty">Noch keine Fotos</div>'}`;
 };
@@ -1001,7 +1024,7 @@ RENDER.auszug = () => {
       ${Object.entries(spec).map(([t, n]) => `<div class="row"><span>${SPECIAL[t].icon} ${SPECIAL[t].name}</span><b>${n} Tage</b></div>`).join('')}
       <div class="row"><span>Stundenkonto am ${shortDate(to < todayKey() ? to : todayKey())}</span><b class="${cls(balanceUntil(to, now))}">${dur(balanceUntil(to, now), true)}</b></div></div>
     ${earnCard(from, to, 0, now)}
-    <div class="btns"><button class="primary" onclick="exportReport()">📄 Bericht teilen</button><button onclick="exportCSV()">📊 CSV (Excel)</button></div>
+    <div class="btns"><button class="primary" onclick="exportReport()">${ic('doc')} Bericht teilen</button><button onclick="exportCSV()">${ic('table')} CSV (Excel)</button></div>
     <p class="muted">Der Bericht ist eine HTML-Datei – im Browser öffnen und über „Drucken“ als PDF speichern.</p>`;
   $('rPreset').onchange = ev => { ui.rep.preset = ev.target.value; render(); };
   const custom = () => { ui.rep = { preset: 'custom', from: $('rFrom').value, to: $('rTo').value }; render(); };
@@ -1093,10 +1116,10 @@ RENDER.settings = () => {
       <label class="check" style="margin-top:12px"><input type="checkbox" id="setDecimal" ${s.decimalHours ? 'checked' : ''}> Stunden als Dezimalzahl anzeigen (7,50 statt 7:30 – wie auf der Stundenabrechnung)</label>
       ${s.balanceMode !== 'week' ? `<label>Startsaldo (Überstunden von vor der App, z.B. 2.5 oder -1)</label><input type="number" id="setStartBalance" step="0.25" value="${s.startBalance || 0}">` : ''}</div>
     <div class="card"><h3>Urlaub & Feiertage</h3>
-      <div class="row click" onclick="go('urlaub')"><span>🏖️ Urlaub ${new Date().getFullYear()}</span><span class="muted">noch ${fmtDays(vacationSummary(new Date().getFullYear()).left)} von ${fmtDays(vacationSummary(new Date().getFullYear()).total)} Tagen ›</span></div>
-      <div class="row click" onclick="go('feiertage')"><span>🎉 Bundesland</span><span class="muted">${esc(BUNDESLAENDER[s.land])} ›</span></div>
+      <div class="row click" onclick="go('urlaub')"><span class="il">${ic('sun')}Urlaub ${new Date().getFullYear()}</span><span class="muted">noch ${fmtDays(vacationSummary(new Date().getFullYear()).left)} von ${fmtDays(vacationSummary(new Date().getFullYear()).total)} Tagen ›</span></div>
+      <div class="row click" onclick="go('feiertage')"><span class="il">${ic('flag')}Bundesland</span><span class="muted">${esc(BUNDESLAENDER[s.land])} ›</span></div>
       <label>Standard-Urlaubsanspruch für neue Jahre (Tage)</label><input type="number" id="setVacation" step="0.5" min="0" value="${s.vacation}"></div>
-    <div class="card" id="payCard"><h3>💶 Stundenlohn & Verdienst</h3>
+    <div class="card" id="payCard"><h3>Stundenlohn und Verdienst</h3>
       <label style="margin-top:0">Stundenlohn brutto in € (leer = aus)</label><input type="text" id="payWage" inputmode="decimal" value="${s.pay.wage ? String(s.pay.wage).replace('.', ',') : ''}" placeholder="z.B. 14,50">
       <div ${s.pay.wage ? '' : 'hidden'}>
         <label class="check" style="margin-top:12px"><input type="checkbox" id="payAbs" ${s.pay.paidAbsence ? 'checked' : ''}> Urlaub, Krankheit und Feiertage bezahlt (mit den Sollstunden des Tages)</label>
@@ -1104,7 +1127,7 @@ RENDER.settings = () => {
           <div><label>Feiertagszuschlag %</label><input type="number" id="payHol" min="0" max="300" step="5" value="${s.pay.holPct || 0}"></div></div>
         <label>Verdienstgrenze pro Monat in € (z.B. Minijob, leer = keine)</label><input type="number" id="payLimit" step="1" min="0" value="${s.pay.limit || ''}">
         <p class="muted" style="margin:6px 0 0">Der Verdienst erscheint in Woche, Monat, Jahr und im Auszug – brutto und nur geschätzt, ohne Steuern und Abgaben.</p></div></div>
-    <div class="card" id="remCard"><h3>🔔 Erinnerungen</h3>
+    <div class="card" id="remCard"><h3>Erinnerungen</h3>
       <label class="check"><input type="checkbox" id="remDaily" ${s.reminders.daily ? 'checked' : ''}> Täglich erinnern, die Zeit einzutragen</label>
       <div class="inline" ${s.reminders.daily ? '' : 'hidden'}><div><label>Uhrzeit</label><input type="time" id="remTime" value="${s.reminders.time}"></div></div>
       <div ${s.reminders.daily ? '' : 'hidden'}>
@@ -1119,7 +1142,7 @@ RENDER.settings = () => {
     <div class="card"><h3>Zettel-Scan & Fotos</h3>
       <label class="check"><input type="checkbox" id="setSavePhotos" ${s.savePhotos ? 'checked' : ''}> Fotos gescannter Zettel unter „Fotos“ aufbewahren</label>
       <label class="check" style="margin-top:12px"><input type="checkbox" id="setCheckLaw" ${s.checkLaw ? 'checked' : ''}> Unter „Prüfen“ auch Arbeitszeitgesetz-Regeln anzeigen (Pausen, max. 10 Std., 11 Std. Ruhezeit)</label></div>
-    <div class="card" id="bakCard"><h3>💾 Backup</h3>
+    <div class="card" id="bakCard"><h3>Backup</h3>
       <p class="muted" style="margin-top:0">Alle Daten bleiben nur auf deinem Handy. Das automatische Backup legt Kopien im Ordner <b>Dokumente/Stempeluhr</b> ab – die bleiben auch erhalten, wenn du die App deinstallierst oder das Handy zurücksetzt (dann Ordner vorher auf PC/Cloud kopieren). Fotos sind nicht im Backup. Die Dateien sind nicht verschlüsselt – auf Android 10 und älter können andere Apps mit Speicherzugriff sie lesen.</p>
       <label>Automatisches Backup</label>
       <select id="bakMode">${[['off', 'aus'], ['daily', 'täglich'], ['weekly', 'wöchentlich']].map(([v, n]) => `<option value="${v}" ${s.backup.mode === v ? 'selected' : ''}>${n}</option>`).join('')}</select>
@@ -1349,7 +1372,7 @@ function showScan() {
     : 'Keine Arbeitszeiten erkannt. Tipp: Zettel flach hinlegen, gutes Licht, ganz im Bild.';
   $('scanList').innerHTML = scanDays.map((d, i) => `<label class="row check" style="margin:0;${d.suspicious ? 'background:rgba(217,119,6,.15);border-radius:8px;padding:10px 6px' : ''}">
       <input type="checkbox" data-i="${i}" ${d.checked ? 'checked' : ''} ${d.running ? 'disabled' : ''}>
-      <div style="flex:1"><b>${shortDate(d.key)}</b> <span class="t">${d.paid != null ? 'gestempelt ' : ''}${dur(d.net)}</span>${d.paid != null ? ` <span class="chip">Abrechnung ${d.paid.toFixed(2).replace('.', ',')}</span>` : ''}${d.plan ? ` <span class="muted">📋 ${fmtPlan(d.plan)}</span>` : ''}${d.suspicious ? ` <span class="chip">Zettel: ${dur(d.printedNet)}</span>` : ''}
+      <div style="flex:1"><b>${shortDate(d.key)}</b> <span class="t">${d.paid != null ? 'gestempelt ' : ''}${dur(d.net)}</span>${d.paid != null ? ` <span class="chip">Abrechnung ${d.paid.toFixed(2).replace('.', ',')}</span>` : ''}${d.plan ? ` <span class="muted">${ic('plan')} ${fmtPlan(d.plan)}</span>` : ''}${d.suspicious ? ` <span class="chip">Zettel: ${dur(d.printedNet)}</span>` : ''}
       <div class="muted">${d.segments.map(s => `${hm(s.start)}–${hm(s.end)}`).join(', ')}</div><div class="muted">${d.status}</div></div></label>`).join('');
   $('scanOk').disabled = !scanDays.length;
   $('scanDlg').showModal();
@@ -1426,7 +1449,7 @@ function hashStr(str) { let h = 5381; for (let i = 0; i < str.length; i++) h = (
 function backupInfo() {
   const m = bakMeta();
   if (!native()) return 'Automatisches Backup läuft nur in der installierten App.';
-  if (m.error) return '⚠️ Letztes Backup fehlgeschlagen: ' + esc(m.error);
+  if (m.error) return ic('alert') + ' Letztes Backup fehlgeschlagen: ' + esc(m.error);
   return m.last ? `Letztes Backup: ${new Date(m.last).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })} · ${esc(m.file || '')}` : 'Noch kein automatisches Backup.';
 }
 async function bakPermission(ask) {
@@ -1531,19 +1554,19 @@ function plannedReminders(now = Date.now()) {
       const l = entriesOf(k);
       if (r.onlyWorkdays && sollOf(k) === 0) continue;
       if (r.skipIfEntered && l.length && l.every(e => e.end != null)) continue;
-      list.push({ id: 1000 + i, title: 'Arbeitszeit eintragen ⏱️', body: l.some(e => e.end == null) ? 'Du bist noch eingestempelt – Feierabend?' : 'Hast du heute deine Zeiten gestempelt oder den Zettel gescannt?', schedule: { at: d, allowWhileIdle: true } });
+      list.push({ id: 1000 + i, title: 'Arbeitszeit eintragen', body: l.some(e => e.end == null) ? 'Du bist noch eingestempelt – Feierabend?' : 'Hast du heute deine Zeiten gestempelt oder den Zettel gescannt?', schedule: { at: d, allowWhileIdle: true } });
     }
   }
   const e = active(), b = openBreak(e);
-  if (e && r.clockOut) { const at = e.start + r.clockOutHours * H + calc(e, now).brk; if (at > now) list.push({ id: 2000, title: 'Noch eingestempelt?', body: `Du arbeitest seit ${hm(e.start)} – ${dur(r.clockOutHours * H)} Std. erreicht. Ausstempeln nicht vergessen!`, schedule: { at: new Date(at), allowWhileIdle: true } }); }
-  if (b && r.pause) { const at = b.start + r.pauseMin * M; if (at > now) list.push({ id: 2001, title: 'Pause vorbei ☕', body: `Deine Pause läuft seit ${hm(b.start)} (${r.pauseMin} Min.).`, schedule: { at: new Date(at), allowWhileIdle: true } }); }
+  if (e && r.clockOut) { const at = e.start + r.clockOutHours * H + calc(e, now).brk; if (at > now) list.push({ id: 2000, title: 'Noch eingestempelt?', body: `Du arbeitest seit ${hm(e.start)} – ${dur(r.clockOutHours * H)} Std. erreicht. Ausstempeln nicht vergessen.`, schedule: { at: new Date(at), allowWhileIdle: true } }); }
+  if (b && r.pause) { const at = b.start + r.pauseMin * M; if (at > now) list.push({ id: 2001, title: 'Pause vorbei', body: `Deine Pause läuft seit ${hm(b.start)} (${r.pauseMin} Min.).`, schedule: { at: new Date(at), allowWhileIdle: true } }); }
   return list;
 }
 let exactOk = true; // Android 12+: ohne „Wecker und Erinnerungen“ kommen Benachrichtigungen evtl. Minuten zu spät
 function showRemInfo(list = plannedReminders()) {
   if (!$('remInfo')) return; const n = list.find(x => x.id < 2000);
   $('remInfo').innerHTML = esc(n ? `Nächste Erinnerung: ${shortDate(dateKey(n.schedule.at))} um ${hm(n.schedule.at)}` : (db.settings.reminders.daily ? 'Keine Erinnerung in den nächsten 30 Tagen geplant' : ''))
-    + (list.length && !exactOk ? '<br>⚠️ Erinnerungen kommen evtl. ungenau. <a href="#" onclick="LN().changeExactNotificationSetting().then(scheduleReminders);return false">Genaue Uhrzeit erlauben</a>' : '');
+    + (list.length && !exactOk ? '<br>' + ic('alert') + ' Erinnerungen kommen evtl. ungenau. <a href="#" onclick="LN().changeExactNotificationSetting().then(scheduleReminders);return false">Genaue Uhrzeit erlauben</a>' : '');
 }
 async function doScheduleReminders() {
   const list = plannedReminders();
