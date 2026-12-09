@@ -1,4 +1,4 @@
-// node --test test/
+// node --test test/*.test.js
 const test = require('node:test');
 const assert = require('node:assert');
 const { normalizeDb } = require('../www/data.js');

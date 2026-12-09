@@ -31,7 +31,7 @@ jobs:
       # exakt die Versionen aus package-lock.json
       - run: npm ci
       - name: Tests
-        run: node --test test/
+        run: node --test test/*.test.js
       - name: Build-Nummer setzen
         run: echo "window.APP_BUILD = ${{ github.run_number }};" > www/version.js
       - run: npx cap add android

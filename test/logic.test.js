@@ -1,4 +1,4 @@
-// node --test test/  –  Netto, Feiertage und Zettel-Scan
+// node --test test/*.test.js  –  Netto, Feiertage und Zettel-Scan
 process.env.TZ = 'Europe/Berlin'; // Zeitumstellung wie in Deutschland
 const test = require('node:test');
 const assert = require('node:assert');

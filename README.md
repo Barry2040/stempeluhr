@@ -92,7 +92,7 @@ Status (**neu**, **schon vorhanden**, **ersetzt vorhandene …**) und wählst pe
 | Brutto-Netto-Rechnung (Steuertarif 2026, Sozialabgaben, Mini-/Midijob) | ✅ getestet (Node + Browser, Plausibilität) – keine Gewähr |
 | Planung der Erinnerungen | ✅ getestet (Browser, Benachrichtigungen simuliert) |
 | Erkennung des Zettel-Formats inkl. typischer OCR-Fehler (O/0, l/1, ;/:) | ✅ getestet (mit Text eines echten Zettels) |
-| Prüfung importierter Backups, Pausen pro Tag, Zeitumstellung, Netto, Feiertage | ✅ automatische Tests (`node --test test/`, laufen vor jedem Build) |
+| Prüfung importierter Backups, Pausen pro Tag, Zeitumstellung, Netto, Feiertage | ✅ automatische Tests (`node --test test/*.test.js`, laufen vor jedem Build) |
 | Zettel-Scan mit Kamera auf dem Handy | ungetestet |
 | CSV-Export, Bericht, Backup, Fotos, Update-Download, Benachrichtigungen, Zurück-Taste und Backup-Ordner in der App | ungetestet |
 
@@ -119,7 +119,7 @@ Zeiten werden in der Zeitzone des Handys angezeigt – wer in einer anderen Zeit
 
 - Die ganze App ist eine Web-App: [`www/index.html`](www/index.html) (Aufbau + Styles), [`www/app.js`](www/app.js) (Logik und Ansichten),
   [`www/scan.js`](www/scan.js) (Zettel-Erkennung), [`www/holidays.js`](www/holidays.js) (Feiertage), [`www/netto.js`](www/netto.js) (Brutto-Netto)
-  und [`www/data.js`](www/data.js) (Prüfung gespeicherter und importierter Daten) – ohne UI, in Node getestet (`node --test test/`).
+  und [`www/data.js`](www/data.js) (Prüfung gespeicherter und importierter Daten) – ohne UI, in Node getestet (`node --test test/*.test.js`).
   Daten liegen in `localStorage`, Fotos in IndexedDB.
 - [Capacitor](https://capacitorjs.com) verpackt sie als Android-App; Kamera und Galerie laufen über ein normales `<input type="file">`.
 - **Lokal testen:** `npx http-server www` – alles außer Scan und Export läuft im Browser.
